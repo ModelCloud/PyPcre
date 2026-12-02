@@ -2363,7 +2363,10 @@ finditer_byte_to_index(FindIterObject *self, Py_ssize_t target_byte)
         return target_byte;
     }
 
-    if (target_byte <= self->byte_to_index_cached_byte) {
+    /* Equal targets are already answered by the cache.  Resetting on equality
+     * makes every finditer() match rescan from byte 0, turning a linear scan
+     * over non-ASCII text into O(n^2). */
+    if (target_byte < self->byte_to_index_cached_byte) {
         self->byte_to_index_cached_index = 0;
         self->byte_to_index_cached_byte = 0;
     }
@@ -2435,7 +2438,8 @@ finditer_index_to_byte(FindIterObject *self, Py_ssize_t target_index)
         return target_index;
     }
 
-    if (target_index <= self->index_to_byte_cached_index) {
+    /* See finditer_byte_to_index: equality is a cache hit, not a reset. */
+    if (target_index < self->index_to_byte_cached_index) {
         self->index_to_byte_cached_index = 0;
         self->index_to_byte_cached_byte = 0;
     }
@@ -6792,7 +6796,7 @@ module_exec(PyObject *module)
         goto error_cache;
     }
 
-    if (PyModule_AddStringConstant(module, "__version__", "0.6.5") < 0) {
+    if (PyModule_AddStringConstant(module, "__version__", "0.6.7") < 0) {
         goto error_cache;
     }
 
