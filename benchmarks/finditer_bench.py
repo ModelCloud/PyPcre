@@ -48,6 +48,8 @@ def _make_text(kind: str, n: int) -> str:
         return " ".join(
             ["foo bar" if i % 3 == 0 else "baz" if i % 3 == 1 else "other" for i in range(n)]
         )
+    if kind == "unicode":
+        return ("café naïve résumé Straße " * n)[: 200_000]
     raise ValueError(kind)
 
 
@@ -77,6 +79,7 @@ def main() -> int:
     log_text = _make_text("log", 100_000)
     name_text = _make_text("names", 100_000)
     look_text = _make_text("lookaround", 100_000)
+    unicode_text = _make_text("unicode", 100_000)
 
     rows: list[dict[str, Any]] = [
         _bench_finditer(
@@ -97,6 +100,11 @@ def main() -> int:
             "Lookbehind + negative lookahead",
             r"(?:(?<=foo)bar|baz)(?!qux)",
             look_text,
+        ),
+        _bench_finditer(
+            "Unicode word/space scan",
+            r"\p{L}+|\s+|.",
+            unicode_text,
         ),
     ]
 
