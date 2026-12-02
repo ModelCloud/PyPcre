@@ -6796,7 +6796,7 @@ module_exec(PyObject *module)
         goto error_cache;
     }
 
-    if (PyModule_AddStringConstant(module, "__version__", "0.6.5") < 0) {
+    if (PyModule_AddStringConstant(module, "__version__", "0.6.7") < 0) {
         goto error_cache;
     }
 

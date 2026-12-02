@@ -319,7 +319,7 @@ EXTENSION = Extension(
 
 setup(
     name="PyPcre",
-    version="0.6.5",
+    version="0.6.7",
     packages=["pcre"],
     ext_modules=[EXTENSION],
     cmdclass={"build_ext": build_ext},
