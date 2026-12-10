@@ -39,6 +39,19 @@ typedef struct {
     pcre2_jit_stack *jit_stack;
 } pypcre_match_state;
 
+#define PYPCRE_STATE_CACHE 4
+
+/*
+ * A thread that serves several tokenizers alternates between patterns.  A
+ * single per-thread match state would free and rebuild its match data and JIT
+ * stack on every switch.  Keep a small round-robin cache keyed by pattern id
+ * instead.
+ */
+typedef struct {
+    pypcre_match_state *states[PYPCRE_STATE_CACHE];
+    unsigned next;
+} pypcre_state_cache;
+
 static _Atomic uint64_t pattern_counter = 1;
 
 #if defined(_WIN32)
@@ -81,7 +94,16 @@ static void match_state_free(pypcre_match_state *state)
 
 static void match_state_thread_exit(void *value)
 {
-    match_state_free((pypcre_match_state *)value);
+    pypcre_state_cache *cache = (pypcre_state_cache *)value;
+    unsigned index;
+
+    if (cache == NULL) {
+        return;
+    }
+    for (index = 0; index < PYPCRE_STATE_CACHE; index++) {
+        match_state_free(cache->states[index]);
+    }
+    free(cache);
 }
 
 #if defined(_WIN32)
@@ -96,7 +118,7 @@ static void match_state_key_init(void)
 }
 #endif
 
-static pypcre_match_state *match_state_thread_get(void)
+static pypcre_state_cache *match_state_thread_get(void)
 {
 #if defined(_WIN32)
     if (match_state_index == FLS_OUT_OF_INDEXES) {
@@ -105,31 +127,46 @@ static pypcre_match_state *match_state_thread_get(void)
             return NULL;
         }
     }
-    return (pypcre_match_state *)FlsGetValue(match_state_index);
+    return (pypcre_state_cache *)FlsGetValue(match_state_index);
 #else
     (void)pthread_once(&match_state_once, match_state_key_init);
-    return (pypcre_match_state *)pthread_getspecific(match_state_key);
+    return (pypcre_state_cache *)pthread_getspecific(match_state_key);
 #endif
 }
 
-static void match_state_thread_set(pypcre_match_state *state)
+static void match_state_thread_set(pypcre_state_cache *cache)
 {
 #if defined(_WIN32)
-    (void)FlsSetValue(match_state_index, state);
+    (void)FlsSetValue(match_state_index, cache);
 #else
-    (void)pthread_setspecific(match_state_key, state);
+    (void)pthread_setspecific(match_state_key, cache);
 #endif
 }
 
 static pypcre_match_state *match_state_acquire(pypcre_pattern *pattern)
 {
-    pypcre_match_state *state = match_state_thread_get();
+    pypcre_state_cache *cache = match_state_thread_get();
+    pypcre_match_state *state = NULL;
+    unsigned index;
 
-    if (state != NULL && state->owner == pattern->id) {
-        return state;
+    if (cache == NULL) {
+        cache = (pypcre_state_cache *)calloc(1, sizeof(*cache));
+        if (cache == NULL) {
+            return NULL;
+        }
+        match_state_thread_set(cache);
     }
-    match_state_free(state);
-    match_state_thread_set(NULL);
+    for (index = 0; index < PYPCRE_STATE_CACHE; index++) {
+        if (cache->states[index] != NULL &&
+            cache->states[index]->owner == pattern->id) {
+            return cache->states[index];
+        }
+    }
+    index = cache->next;
+    cache->next = (cache->next + 1) % PYPCRE_STATE_CACHE;
+    match_state_free(cache->states[index]);
+    cache->states[index] = NULL;
+
     state = (pypcre_match_state *)calloc(1, sizeof(*state));
     if (state == NULL) {
         return NULL;
@@ -144,7 +181,7 @@ static pypcre_match_state *match_state_acquire(pypcre_pattern *pattern)
     }
     pcre2_jit_stack_assign(state->match_context, NULL, state->jit_stack);
     state->owner = pattern->id;
-    match_state_thread_set(state);
+    cache->states[index] = state;
     return state;
 }
 
