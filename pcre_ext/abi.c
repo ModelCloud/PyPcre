@@ -258,12 +258,69 @@ static uint32_t abi_capture_count(const pypcre_pattern *pattern)
     return count;
 }
 
+static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
+                              size_t length, pypcre_match_callback callback,
+                              void *context)
+{
+    pypcre_match_state *state;
+    size_t offset = 0;
+
+    if (pattern == NULL || subject == NULL || callback == NULL) {
+        return -1;
+    }
+    state = match_state_acquire(pattern);
+    if (state == NULL) {
+        return -1;
+    }
+    while (offset <= length) {
+        PCRE2_SIZE *ovector;
+        size_t start;
+        size_t end;
+        int result;
+
+        if (pattern->jit) {
+            result = pcre2_jit_match(pattern->code, subject, length, offset,
+                                     PCRE2_NOTEMPTY, state->match_data,
+                                     state->match_context);
+            if (result == PCRE2_ERROR_JIT_BADOPTION ||
+                result == PCRE2_ERROR_JIT_STACKLIMIT) {
+                result = pcre2_match(pattern->code, subject, length, offset,
+                                     PCRE2_NOTEMPTY, state->match_data,
+                                     state->match_context);
+            }
+        } else {
+            result = pcre2_match(pattern->code, subject, length, offset,
+                                 PCRE2_NOTEMPTY, state->match_data,
+                                 state->match_context);
+        }
+        if (result == PCRE2_ERROR_NOMATCH) {
+            break;
+        }
+        if (result < 0) {
+            return -1;
+        }
+        ovector = pcre2_get_ovector_pointer(state->match_data);
+        start = (size_t)ovector[0];
+        end = (size_t)ovector[1];
+        if (end <= start) {
+            offset = start + 1;
+            continue;
+        }
+        if (callback(context, start, end) != 0) {
+            break;
+        }
+        offset = end;
+    }
+    return 0;
+}
+
 static const PyPcreApi pypcre_api = {
     PYPCRE_ABI_VERSION,
     abi_compile,
     abi_free,
     abi_next_match,
     abi_capture_count,
+    abi_for_each_match,
 };
 
 PyObject *pypcre_abi_capsule(void)
