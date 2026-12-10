@@ -43,6 +43,8 @@ from .threads import configure_thread_pool, configure_threads, shutdown_thread_p
 
 _error_module = _importlib.import_module(".error", __name__)
 pcre_ext_c = _backend
+# Stable C ABI capsule for native consumers (see include/pypcre_abi.h).
+_abi = getattr(_backend, "_abi", None)
 
 __version__ = getattr(_backend, "__version__", "0.0")
 

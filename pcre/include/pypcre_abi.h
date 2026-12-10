@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: 2025 ModelCloud.ai
+// SPDX-FileCopyrightText: 2025 qubitium@modelcloud.ai
+// SPDX-License-Identifier: Apache-2.0
+// Contact: qubitium@modelcloud.ai, x.com/qubitium
+
+/*
+ * Stable C ABI for consumers that need PCRE2-speed matching without the
+ * Python object layer (for example Tokenicer's GIL-free BPE engine).
+ *
+ * Obtain the API table from the ``pypcre._abi`` PyCapsule:
+ *
+ *     PyObject *capsule = PyObject_GetAttrString(pcre_ext_c, "_abi");
+ *     const PyPcreApi *api = PyCapsule_GetPointer(capsule, PYPCRE_ABI_CAPSULE);
+ *
+ * Every function is safe to call without the GIL.  Patterns are immutable and
+ * may be shared by any number of threads; match state is per thread.
+ */
+
+#ifndef PYPCRE_ABI_H
+#define PYPCRE_ABI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define PYPCRE_ABI_VERSION 1
+#define PYPCRE_ABI_CAPSULE "pypcre._abi"
+
+/* Compile options understood by pypcre_compile. */
+#define PYPCRE_UTF 0x00080000u
+#define PYPCRE_UCP 0x00020000u
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct pypcre_pattern pypcre_pattern;
+
+typedef struct {
+    int version;
+
+    /*
+     * Compile a UTF-8 pattern.  Returns NULL on failure and, when `errbuf` is
+     * supplied, writes a NUL-terminated diagnostic.
+     */
+    pypcre_pattern *(*compile)(const char *pattern, size_t length,
+                               uint32_t options, char *errbuf, size_t errcap);
+
+    void (*free)(pypcre_pattern *pattern);
+
+    /*
+     * Find the next non-empty match at or after `*offset`.
+     *
+     * Returns 1 and fills start/end on a match, 0 at end of subject, -1 on a
+     * PCRE2 error.  On success `*offset` is advanced past the match.
+     */
+    int (*next_match)(pypcre_pattern *pattern, const uint8_t *subject,
+                      size_t length, size_t *offset, size_t *start,
+                      size_t *end);
+
+    uint32_t (*capture_count)(const pypcre_pattern *pattern);
+} PyPcreApi;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PYPCRE_ABI_H */
