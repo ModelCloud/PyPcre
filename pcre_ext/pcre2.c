@@ -5,6 +5,9 @@
 
 #include "pcre2_module.h"
 #include <stdio.h>
+
+/* Defined in abi.c; exported to native consumers through a PyCapsule. */
+extern PyObject *pypcre_abi_capsule(void);
 #include <string.h>
 
 #define STRINGIFY_DETAIL(value) #value
@@ -6796,12 +6799,23 @@ module_exec(PyObject *module)
         goto error_cache;
     }
 
-    if (PyModule_AddStringConstant(module, "__version__", "0.6.7") < 0) {
+    if (PyModule_AddStringConstant(module, "__version__", "0.7.0") < 0) {
         goto error_cache;
     }
 
     if (PyModule_AddIntConstant(module, "PCRE2_CODE_UNIT_WIDTH", PCRE2_CODE_UNIT_WIDTH) < 0) {
         goto error_cache;
+    }
+
+    {
+        PyObject *capsule = pypcre_abi_capsule();
+        if (capsule == NULL) {
+            goto error_cache;
+        }
+        if (PyModule_AddObject(module, "_abi", capsule) < 0) {
+            Py_DECREF(capsule);
+            goto error_cache;
+        }
     }
 
     atomic_store_explicit(&module_fully_initialized, 1, memory_order_release);

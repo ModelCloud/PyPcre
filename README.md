@@ -256,6 +256,24 @@ numbers = pattern.findall(b"line 1\nline 22")
   snapshot is a full copy: searching a 200 MB `mmap` allocates 200 MB per call.
   For very large inputs, match over slices or chunks instead of the whole map.
 
+### Native C ABI 🧬
+
+Native consumers that need PCRE2-speed matching without the Python object
+layer can use the stable `pypcre._abi` capsule. It exposes compile, free,
+next-match, and capture-count operations that are safe to call with the GIL
+released; patterns are immutable and match state is per thread.
+
+```c
+#include "pcre/include/pypcre_abi.h"
+
+PyObject *capsule = PyObject_GetAttrString(pcre_ext_c, "_abi");
+const PyPcreApi *api =
+    (const PyPcreApi *)PyCapsule_GetPointer(capsule, PYPCRE_ABI_CAPSULE);
+```
+
+The header ships in the `pcre` package under `include/pypcre_abi.h`. Bump
+`PYPCRE_ABI_VERSION` when the function table changes.
+
 ### Common examples 🧪
 
 🧪 Compiled patterns:

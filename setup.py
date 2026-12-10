@@ -47,6 +47,7 @@ from setup_utils import (
 
 MODULE_SOURCES = [
     "pcre_ext/pcre2.c",
+    "pcre_ext/abi.c",
     "pcre_ext/pattern_cache.c",
     "pcre_ext/jit_support.c",
     "pcre_ext/string_helpers.c",
@@ -319,8 +320,9 @@ EXTENSION = Extension(
 
 setup(
     name="PyPcre",
-    version="0.6.7",
+    version="0.7.0",
     packages=["pcre"],
+    package_data={"pcre": ["include/pypcre_abi.h"]},
     ext_modules=[EXTENSION],
     cmdclass={"build_ext": build_ext},
 )
