@@ -39,7 +39,7 @@ _DEFAULT_ITERATIONS = max(_MIN_ITERATIONS, _BASE_ITERATIONS * _REQUIRED_MULTIPLI
 
 
 def _run_benchmarks(iterations: int) -> Dict[str, Dict[int, Dict[str, float]]]:
-    pattern = pcre_ext_c.compile(r".")
+    pattern = pcre_ext_c.compile(r".", flags=pcre_ext_c.PCRE2_UTF)
     results: Dict[str, Dict[int, Dict[str, float]]] = {}
 
     for label, builder in _SUBJECT_BUILDERS.items():

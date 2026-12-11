@@ -384,7 +384,9 @@ the conversion without repeating the flag.
   raise `ValueError`. For ASCII character shorthands such as `\w`, use
   `pcre.ASCII` or `Flag.NO_UCP`. Text still matches Unicode code points.
   Use bytes patterns and subjects for byte-oriented matching. Text patterns
-  compiled with `Flag.NEVER_UTF` accept ASCII subjects.
+  accept only ASCII subjects when effective UTF mode is disabled.
+  `Flag.NO_UTF` suppresses the default, and an explicit `Flag.UTF` or
+  `(*UTF)` directive can still enable UTF mode.
 - Replacement types must match the subject type: text patterns use `str`
   replacements, while byte patterns use bytes-like replacements.
 - If you are porting patterns from the third-party `regex` package, check

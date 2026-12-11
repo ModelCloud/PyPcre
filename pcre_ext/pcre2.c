@@ -632,10 +632,10 @@ static int
 ensure_subject_type_compatible(PatternObject *pattern, PyObject *subject, int subject_is_bytes)
 {
     if (pattern->pattern_is_bytes == subject_is_bytes) {
-        /* A text match must resolve to Python character boundaries. With
-         * NEVER_UTF, PCRE2 can split a multibyte character into byte matches. */
+        /* Without UTF, the engine can split a multibyte character into byte
+         * matches. Text matches require Python character boundaries. */
         if (!subject_is_bytes && !PyUnicode_IS_ASCII(subject) &&
-            (pattern->compile_options & PCRE2_NEVER_UTF) != 0) {
+            (pattern->compile_options & PCRE2_UTF) == 0) {
             raise_pcre_error("match", PCRE2_ERROR_UTF_IS_DISABLED, 0);
             return -1;
         }
