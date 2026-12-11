@@ -9,9 +9,10 @@ import pcre
 @pytest.fixture(scope="session")
 def jit_backend_available():
     try:
-        pcre.compile("test-jit-capability", pcre.Flag.JIT)
+        compiled = pcre.compile("test-jit-capability", pcre.Flag.JIT)
     except pcre.PcreErrorJitBadoption:
         return False
+    assert compiled.jit
     return True
 
 
