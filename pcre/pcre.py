@@ -116,6 +116,10 @@ _LOCAL_CACHE_NAMES = ("cache", "flagged_cache")
 _THREAD_MODE_DISABLED = "disabled"
 _THREAD_MODE_ENABLED = "enabled"
 _THREAD_MODE_AUTO = "auto"
+_THREAD_DISABLED_MESSAGE = (
+    "Pattern not enabled for threaded execution. Compile with Flag.THREADS or "
+    "call configure_threads(enabled=True) before compiling the pattern."
+)
 
 _MODULE_MATCH = 0
 _MODULE_SEARCH = 1
@@ -1370,11 +1374,10 @@ class Pattern:
         options: int = 0,
         max_workers: int | None = None,
     ) -> List[Any]:
+        """Apply a lookup to subjects in order using this pattern's threading mode."""
+
         if self.thread_mode == _THREAD_MODE_DISABLED:
-            raise RuntimeError(
-                "Pattern not enabled for threaded execution; compile with Flag.THREADS "
-                "or configure threading defaults."
-            )
+            raise RuntimeError(_THREAD_DISABLED_MESSAGE)
         return parallel_map(
             self,
             subjects,
@@ -2005,14 +2008,20 @@ _PARALLEL_EXEC_METHODS = frozenset({"match", "search", "fullmatch", "findall"})
 
 
 def _subject_length(value: Any) -> int:
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return len(value)
     if isinstance(value, str):
         return len(value)
-    raise TypeError(
-        "parallel_map subjects must be str or bytes-like objects when auto threading "
-        "is enabled"
-    )
+    if type(value) in (bytes, bytearray):
+        return len(value)
+    if isinstance(value, memoryview):
+        return value.nbytes
+    try:
+        with memoryview(value) as view:
+            return view.nbytes
+    except TypeError as exc:
+        raise TypeError(
+            "parallel_map subjects must be str or bytes-like objects when auto "
+            "threading is enabled"
+        ) from exc
 
 
 def _should_use_auto_threads(subjects: list[Any]) -> bool:
@@ -2048,11 +2057,13 @@ def parallel_map(
     options: int = 0,
     max_workers: int | None = None,
 ) -> List[Any]:
-    """Apply *method* across *subjects* using the shared PCRE thread pool.
+    """Apply *method* across *subjects*, preserving input order.
 
-    The order of *subjects* is preserved in the returned list. Supported executors are
-    limited to stateless pattern lookups—``match``, ``search``, ``fullmatch``, and
-    ``findall``—so that each task can run independently.
+    Supported methods are ``match``, ``search``, ``fullmatch``, and ``findall``.
+    Use ``flags=Flag.THREADS`` to opt in for this pattern, or call
+    ``configure_threads(enabled=True)`` before compiling it. In automatic mode,
+    subjects below the threshold are handled inline. The threshold is measured
+    in characters for text and bytes for buffer subjects.
     """
 
     method_name = str(method)
@@ -2071,10 +2082,7 @@ def parallel_map(
     max_workers = validate_worker_count(max_workers)
     mode = pattern_obj.thread_mode
     if mode == _THREAD_MODE_DISABLED:
-        raise RuntimeError(
-            "Pattern not enabled for threaded execution; use Flag.THREADS or configure "
-            "threading defaults."
-        )
+        raise RuntimeError(_THREAD_DISABLED_MESSAGE)
 
     materials = list(subjects)
     if not materials:
