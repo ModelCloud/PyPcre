@@ -312,17 +312,24 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
     return config
 
 
+class PyPcreBuildExt(build_ext):
+    def build_extensions(self):
+        version = self.distribution.get_version()
+        self.compiler.define_macro("PYPCRE_VERSION", f'"{version}"')
+        super().build_extensions()
+
+
 EXTENSION = Extension(
     name="pcre_ext_c",
     sources=MODULE_SOURCES,
+    depends=["pyproject.toml"],
     **collect_build_config(),
 )
 
 setup(
     name="PyPcre",
-    version="0.8.0",
     packages=["pcre"],
     package_data={"pcre": ["include/pypcre_abi.h"]},
     ext_modules=[EXTENSION],
-    cmdclass={"build_ext": build_ext},
+    cmdclass={"build_ext": PyPcreBuildExt},
 )
