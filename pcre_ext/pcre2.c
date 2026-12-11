@@ -2710,7 +2710,8 @@ FindIter_iter(PyObject *self)
     return self;
 }
 
-/* Leave both cache slots available until this iterator actually needs them. */
+/* Allocate match data on demand and preserve the live context if the
+ * iterator previously released an oversized allocation. */
 static int
 finditer_prepare_match_state(FindIterObject *self)
 {
@@ -2726,27 +2727,27 @@ finditer_prepare_match_state(FindIterObject *self)
     int use_offset_limit = self->has_endpos &&
         self->resolved_end_byte != self->subject_length_bytes &&
         offset_limit_option_enabled();
-    if (use_jit || use_offset_limit || match_limits_custom(self->match_limits)) {
+    if (self->match_context == NULL &&
+        (use_jit || use_offset_limit || match_limits_custom(self->match_limits))) {
         self->match_context = pcre2_match_context_create(NULL);
         if (self->match_context == NULL) {
             PyErr_NoMemory();
             return -1;
         }
         match_limits_apply(self->match_context, self->match_limits);
-    }
-
 #if defined(PCRE2_USE_OFFSET_LIMIT)
-    if (use_offset_limit) {
-        int rc = pcre2_set_offset_limit(self->match_context, (PCRE2_SIZE)self->resolved_end_byte);
-        if (rc < 0) {
-            raise_pcre_error("set_offset_limit", rc, 0);
-            return -1;
+        if (use_offset_limit) {
+            int rc = pcre2_set_offset_limit(self->match_context, (PCRE2_SIZE)self->resolved_end_byte);
+            if (rc < 0) {
+                raise_pcre_error("set_offset_limit", rc, 0);
+                return -1;
+            }
+            self->base_options |= PCRE2_USE_OFFSET_LIMIT;
         }
-        self->base_options |= PCRE2_USE_OFFSET_LIMIT;
-    }
 #endif
+    }
 
-    if (use_jit) {
+    if (use_jit && self->jit_stack == NULL) {
         self->jit_stack = jit_stack_cache_acquire(&self->jit_stack_limits);
         if (self->jit_stack == NULL) {
             if (!PyErr_Occurred()) {
@@ -2963,6 +2964,13 @@ matched:
     self->byte_to_index_cached_byte = self->current_byte;
     self->index_to_byte_cached_index = self->current_pos;
     self->index_to_byte_cached_byte = self->current_byte;
+
+    /* The Match owns its copied offsets. A paused iterator can release large
+     * interpreter frames and acquire fresh scratch for its next match. */
+    if (!use_jit && match_data_exceeds_cache_limit(self->match_data)) {
+        pcre2_match_data_free(self->match_data);
+        self->match_data = NULL;
+    }
 
     return (PyObject *)match;
 
