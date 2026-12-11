@@ -47,53 +47,41 @@ static PyObject *
 prepare_buffer(PyObject *obj, const char **data_out, Py_ssize_t *length_out,
                int borrow_immutable_view)
 {
-    /*
-     * Wrap any buffer-protocol object (e.g. mmap.mmap, bytearray) in a
-     * memoryview long enough to validate its shape, then snapshot the bytes.
-     * Holding a raw buffer pointer across a PCRE2 call is unsafe on free-
-     * threaded Python because bytearray, mmap, and custom exporters can mutate
-     * concurrently. The immutable snapshot also prevents validated UTF-8 from
-     * becoming malformed after validation but before/during matching.
-     *
-     * PyMemoryView_FromObject is required here rather than a manual
-     * PyObject_GetBuffer + PyMemoryView_FromBuffer: the latter leaves the
-     * exporter's buffer export count permanently elevated (observed as
-     * mmap.close() raising BufferError even after the memoryview and all
-     * its referents are collected), whereas PyMemoryView_FromObject
-     * correctly releases the buffer when the memoryview is deallocated.
-     */
-    PyObject *view = PyMemoryView_FromObject(obj);
-    if (view == NULL) {
+    // Balance a direct buffer export instead of deriving another memoryview
+    // from a view that other threads may be matching at the same time.
+    Py_buffer buffer;
+    if (PyObject_GetBuffer(obj, &buffer, PyBUF_FULL_RO) < 0) {
         return NULL;
     }
 
-    Py_buffer *buffer = PyMemoryView_GET_BUFFER(view);
-    if (!PyBuffer_IsContiguous(buffer, 'C')) {
-        Py_DECREF(view);
-        PyErr_SetString(PyExc_TypeError,
-                        "buffer must be C-contiguous");
+    if (!PyBuffer_IsContiguous(&buffer, 'C')) {
+        PyBuffer_Release(&buffer);
+        PyErr_SetString(PyExc_TypeError, "buffer must be C-contiguous");
         return NULL;
     }
 
-    PyObject *base = PyMemoryView_GET_BASE(view);
+    int is_view = PyMemoryView_Check(obj);
+    PyObject *base = is_view ? PyMemoryView_GET_BASE(obj) : buffer.obj;
     if (base == NULL) {
         base = obj;
     }
 
-    /* Keep a separate export alive for an immutable bytes-backed view, so
-     * releasing the caller's view cannot invalidate the match's subject. */
-    if (borrow_immutable_view && PyMemoryView_Check(obj) && buffer->readonly &&
-        PyBytes_CheckExact(base)) {
-        *data_out = (const char *)buffer->buf;
-        *length_out = buffer->len;
-        return view;
+    // An exact bytes owner keeps a sliced pointer valid after the export ends.
+    if (borrow_immutable_view && is_view && buffer.readonly && PyBytes_CheckExact(base)) {
+        Py_INCREF(base);
+        *data_out = (const char *)buffer.buf;
+        *length_out = buffer.len;
+        PyBuffer_Release(&buffer);
+        return base;
     }
 
+    // Match against immutable bytes even if another thread later writes to
+    // the original storage. Lock the exporter during the snapshot.
     PyObject *snapshot = NULL;
     Py_BEGIN_CRITICAL_SECTION(base);
-    snapshot = PyBytes_FromStringAndSize((const char *)buffer->buf, buffer->len);
+    snapshot = PyBytes_FromStringAndSize((const char *)buffer.buf, buffer.len);
     Py_END_CRITICAL_SECTION();
-    Py_DECREF(view);
+    PyBuffer_Release(&buffer);
     if (snapshot == NULL) {
         return NULL;
     }
