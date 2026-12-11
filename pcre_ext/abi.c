@@ -29,6 +29,7 @@
 struct pypcre_pattern {
     pcre2_code *code;
     int jit;
+    int match_invalid_utf;
     uint64_t id;
 };
 
@@ -225,6 +226,7 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
     }
     handle->code = code;
     handle->jit = jit;
+    handle->match_invalid_utf = (options & PCRE2_MATCH_INVALID_UTF) != 0;
     handle->id = atomic_fetch_add_explicit(&pattern_counter, 1,
                                            memory_order_relaxed);
     return handle;
@@ -305,6 +307,7 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
 {
     pypcre_match_state *state;
     size_t offset = 0;
+    uint32_t options = PCRE2_NOTEMPTY;
 
     if (pattern == NULL || subject == NULL || callback == NULL) {
         return -1;
@@ -313,26 +316,27 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
     if (state == NULL) {
         return -1;
     }
+    if (state->jit_stack == NULL) {
+        options |= PCRE2_NO_JIT;
+    }
     while (offset <= length) {
         PCRE2_SIZE *ovector;
         size_t start;
         size_t end;
         int result;
 
-        if (pattern->jit) {
-            result = pcre2_jit_match(pattern->code, subject, length, offset,
-                                     PCRE2_NOTEMPTY, state->match_data,
-                                     state->match_context);
-            if (result == PCRE2_ERROR_JIT_BADOPTION ||
-                result == PCRE2_ERROR_JIT_STACKLIMIT) {
-                result = pcre2_match(pattern->code, subject, length, offset,
-                                     PCRE2_NOTEMPTY, state->match_data,
-                                     state->match_context);
-            }
-        } else {
-            result = pcre2_match(pattern->code, subject, length, offset,
-                                 PCRE2_NOTEMPTY, state->match_data,
-                                 state->match_context);
+        /* A byte-oriented match (for example \C) can leave us inside a
+         * multibyte character. Check that offset even after validation. */
+        if (offset < length && !pattern->match_invalid_utf &&
+            (subject[offset] & 0xc0u) == 0x80u) {
+            return -1;
+        }
+        result = pcre2_match(pattern->code, subject, length, offset, options,
+                             state->match_data, state->match_context);
+        if (result == PCRE2_ERROR_JIT_STACKLIMIT) {
+            options |= PCRE2_NO_JIT;
+            result = pcre2_match(pattern->code, subject, length, offset, options,
+                                 state->match_data, state->match_context);
         }
         if (result == PCRE2_ERROR_NOMATCH) {
             break;
@@ -340,6 +344,10 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
         if (result < 0) {
             return -1;
         }
+        /* The first match starts at byte zero, so PCRE2 has already
+         * validated the entire immutable subject in ordinary UTF mode.
+         * PCRE2 ignores NO_UTF_CHECK in MATCH_INVALID_UTF mode. */
+        options |= PCRE2_NO_UTF_CHECK;
         ovector = pcre2_get_ovector_pointer(state->match_data);
         start = (size_t)ovector[0];
         end = (size_t)ovector[1];

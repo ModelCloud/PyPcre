@@ -112,10 +112,21 @@ def test_abi_compiles_and_matches(source):
         api.free(pattern)
 
 
-def test_abi_streams_every_match():
+@pytest.mark.parametrize("prefix", [b"", b"(*NO_JIT)"])
+@pytest.mark.parametrize(
+    ("subject", "expected", "status"),
+    [
+        (b"hello world", [(0, 5), (6, 11)], 0),
+        ("élan Ελληνικά 漢字".encode(), [(0, 5), (6, 22), (23, 29)], 0),
+        (b"", [], 0),
+        (b"hello \xff", [], -1),
+    ],
+)
+def test_abi_streams_every_match(prefix, subject, expected, status):
     api = _api()
     error = ctypes.create_string_buffer(256)
-    pattern = api.compile(b"\\p{L}+", len(b"\\p{L}+"), 0, error, 256)
+    source = prefix + rb"\p{L}+"
+    pattern = api.compile(source, len(source), 0, error, 256)
     assert pattern, error.value
     seen = []
 
@@ -125,9 +136,30 @@ def test_abi_streams_every_match():
 
     callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)(visit)
     try:
-        subject = b"hello world"
+        assert api.for_each_match(pattern, subject, len(subject), callback, None) == status
+        assert seen == expected
+    finally:
+        api.free(pattern)
+
+
+@pytest.mark.parametrize("prefix", [b"", b"(*NO_JIT)"])
+def test_abi_stream_callback_can_stop_after_first_match(prefix):
+    api = _api()
+    error = ctypes.create_string_buffer(256)
+    source = prefix + rb"\p{L}+"
+    pattern = api.compile(source, len(source), 0, error, 256)
+    assert pattern, error.value
+    seen = []
+
+    def visit(_context, start, end):
+        seen.append((start, end))
+        return 1
+
+    callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)(visit)
+    try:
+        subject = "élan 漢字".encode()
         assert api.for_each_match(pattern, subject, len(subject), callback, None) == 0
-        assert seen == [(0, 5), (6, 11)]
+        assert seen == [(0, 5)]
     finally:
         api.free(pattern)
 

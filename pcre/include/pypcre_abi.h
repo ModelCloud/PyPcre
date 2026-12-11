@@ -68,6 +68,7 @@ typedef struct {
     /*
      * Iterate every non-empty match in one call.  This avoids a function
      * call through the ABI for every match; the callback is a direct C call.
+     * The subject must remain unchanged until iteration returns.
      *
      * Returns 0 on success, -1 on a PCRE2 error.
      */
