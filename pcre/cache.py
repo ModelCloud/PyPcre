@@ -258,14 +258,14 @@ def cached_compile(
 def clear_cache() -> None:
     """Clear the cached compiled patterns and backend caches for the active strategy."""
 
-    current_epoch = _bump_cache_epoch()
-
     if _CACHE_STRATEGY is _CacheStrategy.THREAD_LOCAL:
+        current_epoch = _bump_cache_epoch()
         _THREAD_LOCAL.pattern_cache.clear()
         _THREAD_LOCAL.epoch = current_epoch
     else:
         with _GLOBAL_STATE.lock:
             _GLOBAL_STATE.pattern_cache.clear()
+            _bump_cache_epoch()
 
     _pcre2.clear_pattern_cache()
     _pcre2.clear_match_data_cache()
@@ -297,7 +297,6 @@ def set_cache_limit(limit: int | None) -> None:
             while len(cache) > effective_limit:
                 cache.pop(next(iter(cache)))
     else:
-        _bump_cache_epoch()
         with _GLOBAL_STATE.lock:
             _GLOBAL_STATE.cache_limit = new_limit
             cache = _GLOBAL_STATE.pattern_cache
@@ -307,6 +306,8 @@ def set_cache_limit(limit: int | None) -> None:
             else:
                 while len(cache) > effective_limit:
                     cache.pop(next(iter(cache)))
+            # Readers that see the new epoch must also see the new limit.
+            _bump_cache_epoch()
 
     _notify_cache_control()
 

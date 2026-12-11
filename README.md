@@ -387,7 +387,9 @@ the conversion without repeating the flag.
 - 🧵 `pcre.configure_threads()`, `pcre.configure_thread_pool()`,
   `shutdown_thread_pool()`, `Flag.THREADS`, and `Flag.NO_THREADS` are available
   if you want to opt into or restrict threaded execution. A
-  `parallel_map(max_workers=...)` override applies to that call.
+  `parallel_map(max_workers=...)` override applies to that call. Its worker
+  count accepts integers and objects implementing `__index__`. PyPcre retains
+  the default executor and at most one executor for a different override size.
   Forked children create their own executor on first use.
 
 ## Native ABI iteration

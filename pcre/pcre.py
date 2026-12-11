@@ -2039,16 +2039,16 @@ def parallel_map(
         raise ValueError(f"Pattern does not expose method {method_name!r}") from exc
 
     max_workers = validate_worker_count(max_workers)
-    materials = list(subjects)
-    if not materials:
-        return []
-
     mode = pattern_obj.thread_mode
     if mode == _THREAD_MODE_DISABLED:
         raise RuntimeError(
             "Pattern not enabled for threaded execution; use Flag.THREADS or configure "
             "threading defaults."
         )
+
+    materials = list(subjects)
+    if not materials:
+        return []
 
     if getattr(_PARALLEL_TLS, "in_worker", False):
         return [
