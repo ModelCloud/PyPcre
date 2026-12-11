@@ -601,6 +601,31 @@ def test_callback_none_is_an_empty_replacement(subject):
     assert pcre.subn(subject[:1], lambda _: None, subject) == (subject[1:2], 2)
 
 
+@pytest.mark.parametrize("base", [bytes, bytearray])
+@pytest.mark.parametrize("wire", [b"literal", rb"[\1]", rb"\g<1>:\1:\0"])
+def test_binary_templates_use_the_stored_bytes(base, wire):
+    class Template(base):
+        def __bytes__(self):
+            return b"other"
+
+    template = Template(wire)
+    reference = re.compile(rb"(a)")
+    pattern = pcre.compile(rb"(a)")
+    subject = b"a a"
+    assert pattern.search(subject).expand(template) == reference.search(subject).expand(wire)
+    assert pattern.sub(template, subject) == reference.sub(wire, subject)
+    assert pattern.subn(template, subject, count=1) == reference.subn(wire, subject, count=1)
+
+
+@pytest.mark.parametrize(
+    "template", [memoryview(rb"[\1]"), memoryview(rb"[!\!1!]")[::2]]
+)
+def test_binary_templates_still_accept_buffer_views(template):
+    pattern = pcre.compile(rb"(a)")
+    assert pattern.search(b"a").expand(template) == b"[a]"
+    assert pattern.sub(template, b"a a") == b"[a] [a]"
+
+
 def test_bytes_callback_accepts_buffer_replacement_and_snapshots_subject():
     from array import array
 
