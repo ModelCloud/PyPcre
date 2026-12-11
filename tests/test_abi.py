@@ -201,3 +201,67 @@ def test_jit_capability_is_shared_and_warns_once():
     assert result.stdout.strip() in {"0", "1"}
     expected_warnings = int(result.stdout.strip() == "0")
     assert result.stderr.count("PyPcre warning: PCRE2 JIT is unavailable") == expected_warnings
+
+
+def test_abi_compiles_a_zero_length_pattern():
+    api = _api()
+    error = ctypes.create_string_buffer(256)
+    pattern = api.compile(b"", 0, 0, error, len(error))
+    assert pattern, error.value
+    try:
+        subject = b"ab"
+        offset = ctypes.c_size_t()
+        start = ctypes.c_size_t()
+        end = ctypes.c_size_t()
+        assert api.next_match(
+            pattern, subject, len(subject), ctypes.byref(offset),
+            ctypes.byref(start), ctypes.byref(end)
+        ) == 0
+    finally:
+        api.free(pattern)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs malloc zone statistics")
+def test_abi_releases_oversized_match_storage():
+    from concurrent.futures import ThreadPoolExecutor
+
+    class Allocations(ctypes.Structure):
+        _fields_ = [
+            ("blocks", ctypes.c_uint),
+            ("used", ctypes.c_size_t),
+            ("touched", ctypes.c_size_t),
+            ("allocated", ctypes.c_size_t),
+        ]
+
+    stats = ctypes.CDLL(None).malloc_zone_statistics
+    stats.argtypes = [ctypes.c_void_p, ctypes.POINTER(Allocations)]
+    stats.restype = None
+
+    def used():
+        value = Allocations()
+        stats(None, ctypes.byref(value))
+        return value.used
+
+    def match_long_subject():
+        api = _api()
+        expression = rb"(*NO_JIT)(?:[a-z],?)*END"
+        subject = b"a," * 50_000 + b"END"
+        pattern = api.compile(expression, len(expression), 0, None, 0)
+        assert pattern
+        try:
+            offset = ctypes.c_size_t()
+            start = ctypes.c_size_t()
+            end = ctypes.c_size_t()
+            assert api.next_match(
+                pattern, subject, len(subject), ctypes.byref(offset),
+                ctypes.byref(start), ctypes.byref(end)
+            ) == 1
+            assert (start.value, end.value) == (0, len(subject))
+        finally:
+            api.free(pattern)
+
+    with ThreadPoolExecutor(1) as pool:
+        before = pool.submit(used).result()
+        pool.submit(match_long_subject).result()
+        after = pool.submit(used).result()
+        assert after - before < 4 * 1024 * 1024

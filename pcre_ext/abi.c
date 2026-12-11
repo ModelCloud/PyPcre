@@ -33,14 +33,18 @@ struct pypcre_pattern {
     uint64_t id;
 };
 
-typedef struct {
+typedef struct pypcre_match_state {
     uint64_t owner;
     pcre2_match_data *match_data;
     pcre2_match_context *match_context;
     pcre2_jit_stack *jit_stack;
+    struct pypcre_match_state **cache_slot;
+    size_t match_bytes;
+    int busy;
 } pypcre_match_state;
 
 #define PYPCRE_STATE_CACHE 4
+#define PYPCRE_MAX_RETAINED_MATCH_BYTES (1u << 20)
 
 /*
  * A thread that serves several tokenizers alternates between patterns.  A
@@ -57,8 +61,10 @@ static _Atomic uint64_t pattern_counter = 1;
 
 #if defined(_WIN32)
 static DWORD match_state_index = FLS_OUT_OF_INDEXES;
+static INIT_ONCE match_state_once = INIT_ONCE_STATIC_INIT;
 #else
 static pthread_key_t match_state_key;
+static int match_state_key_ready;
 static pthread_once_t match_state_once = PTHREAD_ONCE_INIT;
 #endif
 
@@ -80,6 +86,47 @@ static void abi_error_message(int code, char *buffer, size_t capacity)
     }
     memcpy(buffer, text, (size_t)written);
     buffer[written] = '\0';
+}
+
+/*
+ * PCRE2 can retain heap frames inside match data. Count those allocations
+ * without requiring a heap-frame query from newer PCRE2 versions.
+ */
+typedef union {
+#if defined(_MSC_VER)
+    /* MSVC does not expose max_align_t in C. Preserve malloc alignment
+     * by using a header whose size is a multiple of that alignment. */
+    unsigned char alignment[MEMORY_ALLOCATION_ALIGNMENT];
+#else
+    max_align_t alignment;
+#endif
+    size_t bytes;
+} pypcre_match_allocation;
+
+static void *match_data_alloc(PCRE2_SIZE size, void *context)
+{
+    pypcre_match_state *state = (pypcre_match_state *)context;
+    pypcre_match_allocation *block;
+    if (size > SIZE_MAX - sizeof(*block) || size > SIZE_MAX - state->match_bytes) {
+        return NULL;
+    }
+    block = malloc(sizeof(*block) + size);
+    if (block == NULL) {
+        return NULL;
+    }
+    block->bytes = size;
+    state->match_bytes += size;
+    return block + 1;
+}
+
+static void match_data_free(void *ptr, void *context)
+{
+    if (ptr != NULL) {
+        pypcre_match_state *state = (pypcre_match_state *)context;
+        pypcre_match_allocation *block = ((pypcre_match_allocation *)ptr) - 1;
+        state->match_bytes -= block->bytes;
+        free(block);
+    }
 }
 
 static void match_state_free(pypcre_match_state *state)
@@ -112,67 +159,65 @@ static void WINAPI match_state_win_exit(void *value)
 {
     match_state_thread_exit(value);
 }
+
+static BOOL CALLBACK match_state_key_init(PINIT_ONCE once, PVOID parameter,
+                                           PVOID *context)
+{
+    (void)once;
+    (void)parameter;
+    (void)context;
+    match_state_index = FlsAlloc(match_state_win_exit);
+    return match_state_index != FLS_OUT_OF_INDEXES;
+}
 #else
 static void match_state_key_init(void)
 {
-    (void)pthread_key_create(&match_state_key, match_state_thread_exit);
+    match_state_key_ready =
+        pthread_key_create(&match_state_key, match_state_thread_exit) == 0;
 }
 #endif
 
 static pypcre_state_cache *match_state_thread_get(void)
 {
 #if defined(_WIN32)
-    if (match_state_index == FLS_OUT_OF_INDEXES) {
-        match_state_index = FlsAlloc(match_state_win_exit);
-        if (match_state_index == FLS_OUT_OF_INDEXES) {
-            return NULL;
-        }
+    if (!InitOnceExecuteOnce(&match_state_once, match_state_key_init, NULL, NULL)) {
+        return NULL;
     }
     return (pypcre_state_cache *)FlsGetValue(match_state_index);
 #else
     (void)pthread_once(&match_state_once, match_state_key_init);
-    return (pypcre_state_cache *)pthread_getspecific(match_state_key);
+    return match_state_key_ready ?
+        (pypcre_state_cache *)pthread_getspecific(match_state_key) : NULL;
 #endif
 }
 
-static void match_state_thread_set(pypcre_state_cache *cache)
+static int match_state_thread_set(pypcre_state_cache *cache)
 {
 #if defined(_WIN32)
-    (void)FlsSetValue(match_state_index, cache);
+    return match_state_index != FLS_OUT_OF_INDEXES &&
+        FlsSetValue(match_state_index, cache);
 #else
-    (void)pthread_setspecific(match_state_key, cache);
+    return match_state_key_ready &&
+        pthread_setspecific(match_state_key, cache) == 0;
 #endif
 }
 
-static pypcre_match_state *match_state_acquire(pypcre_pattern *pattern)
+static pypcre_match_state *match_state_create(pypcre_pattern *pattern)
 {
-    pypcre_state_cache *cache = match_state_thread_get();
-    pypcre_match_state *state = NULL;
-    unsigned index;
+    pypcre_match_state *state = calloc(1, sizeof(*state));
+    pcre2_general_context *allocator;
 
-    if (cache == NULL) {
-        cache = (pypcre_state_cache *)calloc(1, sizeof(*cache));
-        if (cache == NULL) {
-            return NULL;
-        }
-        match_state_thread_set(cache);
-    }
-    for (index = 0; index < PYPCRE_STATE_CACHE; index++) {
-        if (cache->states[index] != NULL &&
-            cache->states[index]->owner == pattern->id) {
-            return cache->states[index];
-        }
-    }
-    index = cache->next;
-    cache->next = (cache->next + 1) % PYPCRE_STATE_CACHE;
-    match_state_free(cache->states[index]);
-    cache->states[index] = NULL;
-
-    state = (pypcre_match_state *)calloc(1, sizeof(*state));
     if (state == NULL) {
         return NULL;
     }
-    state->match_data = pcre2_match_data_create_from_pattern(pattern->code, NULL);
+    allocator = pcre2_general_context_create(match_data_alloc, match_data_free, state);
+    if (allocator == NULL) {
+        free(state);
+        return NULL;
+    }
+    state->match_data =
+        pcre2_match_data_create_from_pattern(pattern->code, allocator);
+    pcre2_general_context_free(allocator);
     state->match_context = pcre2_match_context_create(NULL);
     if (state->match_data == NULL || state->match_context == NULL) {
         match_state_free(state);
@@ -186,8 +231,62 @@ static pypcre_match_state *match_state_acquire(pypcre_pattern *pattern)
         }
     }
     state->owner = pattern->id;
-    cache->states[index] = state;
+    state->busy = 1;
     return state;
+}
+
+static pypcre_match_state *match_state_acquire(pypcre_pattern *pattern)
+{
+    pypcre_state_cache *cache = match_state_thread_get();
+    pypcre_match_state *state;
+    pypcre_match_state **slot = NULL;
+    unsigned i;
+
+    if (cache == NULL) {
+        cache = calloc(1, sizeof(*cache));
+        if (cache != NULL && !match_state_thread_set(cache)) {
+            free(cache);
+            cache = NULL;
+        }
+    }
+    if (cache != NULL) {
+        for (i = 0; i < PYPCRE_STATE_CACHE; i++) {
+            state = cache->states[i];
+            if (state != NULL && !state->busy && state->owner == pattern->id) {
+                state->busy = 1;
+                return state;
+            }
+        }
+        for (i = 0; i < PYPCRE_STATE_CACHE; i++) {
+            unsigned index = (cache->next + i) % PYPCRE_STATE_CACHE;
+            if (cache->states[index] == NULL || !cache->states[index]->busy) {
+                slot = &cache->states[index];
+                cache->next = (index + 1) % PYPCRE_STATE_CACHE;
+                break;
+            }
+        }
+    }
+
+    state = match_state_create(pattern);
+    if (state != NULL && slot != NULL) {
+        match_state_free(*slot);
+        *slot = state;
+        state->cache_slot = slot;
+    }
+    return state;
+}
+
+static void match_state_release(pypcre_match_state *state)
+{
+    if (state->cache_slot == NULL ||
+        state->match_bytes > PYPCRE_MAX_RETAINED_MATCH_BYTES) {
+        if (state->cache_slot != NULL) {
+            *state->cache_slot = NULL;
+        }
+        match_state_free(state);
+    } else {
+        state->busy = 0;
+    }
 }
 
 static pypcre_pattern *abi_compile(const char *pattern, size_t length,
@@ -200,9 +299,9 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
     PCRE2_SIZE error_offset = 0;
     int jit;
 
-    if (pattern == NULL || length == 0) {
+    if (pattern == NULL) {
         if (errbuf && errcap) {
-            snprintf(errbuf, errcap, "empty pattern");
+            snprintf(errbuf, errcap, "null pattern");
         }
         return NULL;
     }
@@ -275,16 +374,15 @@ static int abi_next_match(pypcre_pattern *pattern, const uint8_t *subject,
                              PCRE2_NOTEMPTY | PCRE2_NO_JIT,
                              state->match_data, state->match_context);
     }
-    if (result == PCRE2_ERROR_NOMATCH) {
-        return 0;
-    }
     if (result < 0) {
-        return -1;
+        match_state_release(state);
+        return result == PCRE2_ERROR_NOMATCH ? 0 : -1;
     }
     ovector = pcre2_get_ovector_pointer(state->match_data);
     *start = (size_t)ovector[0];
     *end = (size_t)ovector[1];
     *offset = *end;
+    match_state_release(state);
     return 1;
 }
 
@@ -329,6 +427,7 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
          * multibyte character. Check that offset even after validation. */
         if (offset < length && !pattern->match_invalid_utf &&
             (subject[offset] & 0xc0u) == 0x80u) {
+            match_state_release(state);
             return -1;
         }
         if ((options & (PCRE2_NO_UTF_CHECK | PCRE2_NO_JIT)) == PCRE2_NO_UTF_CHECK) {
@@ -349,6 +448,7 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
             break;
         }
         if (result < 0) {
+            match_state_release(state);
             return -1;
         }
         /* The first match starts at byte zero, so PCRE2 has already
@@ -367,6 +467,7 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
         }
         offset = end;
     }
+    match_state_release(state);
     return 0;
 }
 

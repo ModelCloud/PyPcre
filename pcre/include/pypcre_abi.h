@@ -46,7 +46,8 @@ typedef struct {
 
     /*
      * Compile a UTF-8 pattern.  Returns NULL on failure and, when `errbuf` is
-     * supplied, writes a NUL-terminated diagnostic.
+     * supplied, writes a NUL-terminated diagnostic. A non-NULL pattern
+     * with length zero is valid.
      */
     pypcre_pattern *(*compile)(const char *pattern, size_t length,
                                uint32_t options, char *errbuf, size_t errcap);
@@ -58,6 +59,8 @@ typedef struct {
      *
      * Returns 1 and fills start/end on a match, 0 at end of subject, -1 on a
      * PCRE2 error.  On success `*offset` is advanced past the match.
+     * Interpreted matching validates the subject for each call. Use
+     * for_each_match to iterate an unchanged subject in one pass.
      */
     int (*next_match)(pypcre_pattern *pattern, const uint8_t *subject,
                       size_t length, size_t *offset, size_t *start,
