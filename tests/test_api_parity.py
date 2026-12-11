@@ -485,3 +485,118 @@ def test_stdlib_function_signatures_align_with_pcre():
         assert (
             pcre_sig == std_sig
         ), f"Signature mismatch for {name!r}: pcre{pcre_sig!r} != re{std_sig!r}"
+
+
+@pytest.mark.parametrize("method", ["search", "match", "fullmatch", "findall", "finditer"])
+def test_match_bounds_accept_index_protocol(method):
+    class Bound:
+        def __init__(self, index):
+            self.index = index
+
+        def __index__(self):
+            return self.index
+
+    patterns = pcre.compile("."), re.compile(".")
+    results = []
+    for pattern in patterns:
+        result = getattr(pattern, method)("éxy", Bound(1), Bound(2))
+        if method == "finditer":
+            result = [match.span() for match in result]
+        elif method != "findall":
+            result = result.span()
+        results.append(result)
+    assert results[0] == results[1]
+
+
+def test_multibyte_contiguous_buffer_subject_uses_byte_offsets():
+    from array import array
+
+    subject = array("H", [65, 66])
+    raw = subject.tobytes()
+    pattern = pcre.compile(rb"[AB]")
+    expected = re.compile(rb"[AB]")
+    assert pattern.search(subject).span() == expected.search(raw).span()
+    assert pattern.findall(subject) == expected.findall(raw)
+    assert [m.span() for m in pattern.finditer(subject)] == [
+        m.span() for m in expected.finditer(raw)
+    ]
+    assert pattern.split(subject) == expected.split(raw)
+    assert pattern.subn(b"!", subject) == expected.subn(b"!", raw)
+
+
+@pytest.mark.parametrize("subject", ["aba", b"aba"])
+def test_callback_none_is_an_empty_replacement(subject):
+    assert pcre.subn(subject[:1], lambda _: None, subject) == (subject[1:2], 2)
+
+
+def test_bytes_callback_accepts_buffer_replacement_and_snapshots_subject():
+    from array import array
+
+    subject = bytearray(b"a b a")
+
+    def replacement(match):
+        assert match.group() == b"a"
+        subject[2:3] = b"X"
+        return array("B", b"_")
+
+    assert pcre.subn(b"a", replacement, subject) == (b"_ b _", 2)
+    assert subject == b"a X a"
+
+
+@pytest.mark.parametrize("subject", ["aaaaa", b"aaaaa"])
+@pytest.mark.parametrize("count", [-1, 0, 1, 2, 3])
+def test_literal_subn_counts_nonoverlapping_matches(subject, count):
+    source = subject[:2]
+    replacement = subject[:1]
+    assert pcre.subn(source, replacement, subject, count) == re.subn(
+        source, replacement, subject, count=count
+    )
+
+
+@pytest.mark.parametrize("source,subject", [
+    (r"(?P<outer>(?P<inner>a)*)", "aaa"),
+    (rb"(?P<outer>(?P<inner>a)*)", b"aaa"),
+])
+@pytest.mark.parametrize("method", ["search", "match", "fullmatch"])
+def test_bounded_jit_lastindex_matches_interpreter(source, subject, method):
+    try:
+        pattern = pcre.compile(source, Flag.JIT)
+    except pcre.PcreErrorJitBadoption:
+        pytest.skip("PCRE2 JIT unavailable")
+
+    match = getattr(pattern, method)(subject, 0, 1)
+    expected = getattr(re.compile(source), method)(subject, 0, 1)
+    assert (match.regs, match.lastindex, match.lastgroup) == (
+        expected.regs, expected.lastindex, expected.lastgroup
+    )
+
+
+def test_unicode_capture_spans_inside_and_outside_iterator_match():
+    source = r"(?<=(é))(?P<word>\w)(?=(🙂))|(ö)"
+    subject = "éa🙂 ö\néb🙂 ö"
+    actual = list(pcre.finditer(source, subject))
+    expected = list(re.finditer(source, subject))
+    assert [m.regs for m in actual] == [m.regs for m in expected]
+    assert [m.span("word") for m in actual] == [m.span("word") for m in expected]
+
+
+@pytest.mark.parametrize("never, enabling, inline, error", [
+    (Flag.NEVER_UTF, Flag.UTF, "(*UTF)", pcre.PcreErrorUtfIsDisabled),
+    (Flag.NEVER_UCP, Flag.UCP, "(*UCP)", pcre.PcreErrorUcpIsDisabled),
+])
+def test_never_unicode_flag_disables_only_the_implicit_default(never, enabling, inline, error):
+    assert pcre.compile("x", never).fullmatch("x") is not None
+    with pytest.raises(error):
+        pcre.compile("x", never | enabling)
+    with pytest.raises(error):
+        pcre.compile(inline + "x", never)
+
+
+def test_never_utf_text_requires_ascii_subjects():
+    pattern = pcre.compile(".", Flag.NEVER_UTF)
+    assert pattern.findall("xy") == ["x", "y"]
+    with pytest.raises(pcre.PcreErrorUtfIsDisabled):
+        pattern.findall("é")
+    assert pcre.compile(b".", Flag.NEVER_UTF).findall(b"\xc3\xa9") == [
+        b"\xc3", b"\xa9"
+    ]

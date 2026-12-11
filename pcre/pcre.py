@@ -253,11 +253,11 @@ def _apply_default_unicode_flags(pattern: Any, flags: int) -> int:
         return flags
 
     # Mirror stdlib `re` defaults: text patterns assume Unicode semantics unless
-    # explicitly disabled via Flag.NO_UTF / Flag.NO_UCP.
-    if flags & NO_UTF == 0 and flags & _pcre2.PCRE2_UTF == 0:
+    # the caller disables or forbids either option.
+    if flags & (NO_UTF | int(Flag.NEVER_UTF) | _pcre2.PCRE2_UTF) == 0:
         flags |= _pcre2.PCRE2_UTF
 
-    if flags & (NO_UCP | int(Flag.LITERAL) | _pcre2.PCRE2_UCP) == 0:
+    if flags & (NO_UCP | int(Flag.NEVER_UCP | Flag.LITERAL) | _pcre2.PCRE2_UCP) == 0:
         flags |= _pcre2.PCRE2_UCP
 
     return flags
@@ -739,17 +739,19 @@ class Pattern:
         endpos: int | None,
         options: int,
     ) -> Iterator[Match]:
-        resolved_end = resolve_endpos(subject, endpos)
         backend_iter = getattr(self._pattern, "finditer", None)
+        if self._is_c_pattern and backend_iter is not None:
+            # The C iterator resolves subject length in bytes for buffer
+            # exporters and stamps each Match with this public Pattern.
+            compiled_end = resolve_endpos(subject, endpos) if endpos is not None else -1
+            fast_finditer = getattr(self._pattern, "_finditer_fast", None)
+            if fast_finditer is not None:
+                return fast_finditer(subject, pos, compiled_end, options, self)
+            return backend_iter(subject, pos, compiled_end, options, self)
+
+        resolved_end = resolve_endpos(subject, endpos)
         if backend_iter is not None:
             compiled_end = resolved_end if endpos is not None else -1
-            if self._is_c_pattern:
-                # The C iterator stamps each Match with this public Pattern, so
-                # we can return it directly without per-match Python wrapping.
-                fast_finditer = getattr(self._pattern, "_finditer_fast", None)
-                if fast_finditer is not None:
-                    return fast_finditer(subject, pos, compiled_end, options, self)
-                return backend_iter(subject, pos, compiled_end, options, self)
             raw_iter = None
             try:
                 raw_iter = backend_iter(
@@ -1127,15 +1129,22 @@ class Pattern:
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
             literal_replace = self._literal_replace
-            if subject.find(literal_replace[:1]) < 0:
-                return subject, 0
             if count < 0:
                 return subject, 0
-            matched = subject.count(literal_replace)
+            width = len(literal_replace)
+            if count == 0 or count >= len(subject) // width:
+                matched = subject.count(literal_replace)
+            else:
+                matched = 0
+                offset = 0
+                while matched < count:
+                    found = subject.find(literal_replace, offset)
+                    if found < 0:
+                        break
+                    matched += 1
+                    offset = found + width
             if matched == 0:
                 return subject, 0
-            if count > 0 and matched > count:
-                matched = count
             return (
                 subject.replace(literal_replace, repl, -1 if count <= 0 else count),
                 matched,

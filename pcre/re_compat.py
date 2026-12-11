@@ -29,8 +29,10 @@ _MAX_GROUPINDEX_CACHE_UNITS = 64 * 1024
 
 
 def prepare_subject(subject: Any) -> Any:
-    if isinstance(subject, memoryview):
+    if isinstance(subject, memoryview) and not subject.c_contiguous:
         return subject.tobytes()
+    if not isinstance(subject, (str, bytes)) and is_bytes_like(subject):
+        return _pcre2._snapshot_buffer(subject)
     return subject
 
 
@@ -63,12 +65,9 @@ def normalise_count(value: Any) -> int | None:
 
 
 def resolve_endpos(subject: Any, endpos: int | None) -> int:
-    length = len(subject)
     if endpos is None:
-        return length
-    if endpos < 0:
-        return 0
-    return endpos
+        return len(subject)
+    return max(0, operator.index(endpos))
 
 
 def compute_next_pos(current: int, span: tuple[int, int], endpos: int | None) -> int:
@@ -194,11 +193,15 @@ def coerce_subject_slice(subject: Any, start: int, end: int, *, is_bytes: bool) 
 
 
 def normalise_replacement(value: Any, *, is_bytes: bool) -> Any:
+    if value is None:
+        return b"" if is_bytes else ""
     if is_bytes:
-        if isinstance(value, (bytes, bytearray)):
-            return bytes(value)
-        if isinstance(value, memoryview):
+        if isinstance(value, bytes):
+            return value
+        if isinstance(value, memoryview) and not value.c_contiguous:
             return value.tobytes()
+        if is_bytes_like(value):
+            return _pcre2._snapshot_buffer(value)
         raise TypeError("replacement must be bytes-like when substituting on bytes")
     if not isinstance(value, str):
         raise TypeError("replacement must be str when substituting on text")

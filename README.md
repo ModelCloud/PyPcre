@@ -243,8 +243,10 @@ numbers = pattern.findall(b"line 1\nline 22")
   `NOFLAG`.
 - Errors are raised as `pcre.PcreError`; `error` and `PatternError` are kept as
   compatibility aliases.
-- Buffer-protocol subjects (`mmap.mmap`, `bytearray`, `array.array`,
-  `memoryview`) are accepted anywhere `bytes` is. Each call takes an immutable
+- Contiguous buffer-protocol subjects (`mmap.mmap`, `bytearray`, `array.array`,
+  `memoryview`) are matched over their raw bytes, including multi-byte array
+  elements. Substitution callbacks can return `None` to delete a match or a
+  contiguous buffer to replace a bytes match. Each call takes an immutable
   snapshot of the buffer before matching, so concurrent writers (or another
   process writing a shared mapping) cannot corrupt a match in progress. That
   snapshot is a full copy: searching a 200 MB `mmap` allocates 200 MB per call.
@@ -351,7 +353,8 @@ the conversion without repeating the flag.
 - Unsupported stdlib flags such as `re.DEBUG`, `re.LOCALE`, and `re.ASCII`
   raise `ValueError`. For ASCII character shorthands such as `\w`, use
   `pcre.ASCII` or `Flag.NO_UCP`. Text still matches Unicode code points.
-  Use bytes patterns and subjects for byte-oriented matching.
+  Use bytes patterns and subjects for byte-oriented matching. Text patterns
+  compiled with `Flag.NEVER_UTF` accept ASCII subjects.
 - Replacement types must match the subject type: text patterns use `str`
   replacements, while byte patterns use bytes-like replacements.
 - If you are porting patterns from the third-party `regex` package, check
