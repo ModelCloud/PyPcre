@@ -65,24 +65,23 @@ def test_lastindex_replay_uses_original_start_offset_after_scan() -> None:
 
 
 @pytest.mark.parametrize(
-    "pattern,subject",
-    [
-        (r"(a)\K(b)(c)", "abc"),
-        (r"(?:\G(b)|b)(c)(d)", "xbcd"),
-    ],
+    "flags", [pcre.NOFLAG, pcre.Flag.NO_JIT], ids=["default", "interpreter"]
 )
 def test_lastindex_replay_preserves_user_match_options(
-    pattern: str,
-    subject: str,
+    flags: pcre.Flag,
 ) -> None:
-    # PCRE2_NOTEMPTY_ATSTART is a match-time option; the replay must carry it
-    # (and the real start offset) instead of synthesising its own options.
-    match = pcre.search(pattern, subject, pcre.Flag.NOTEMPTY_ATSTART)
+    pattern = pcre.compile(r"(?P<empty>)|(?P<outer>(?P<inner>a))", flags)
+    empty = pattern.search("a")
+    assert empty is not None
+    assert empty.span() == (0, 0)
+    assert empty.lastgroup == "empty"
+
+    # Rejecting the empty alternative exposes a nested capture whose outer
+    # group closes last. The replay needs the original match-time option.
+    match = pattern.search("a", options=pcre.Flag.NOTEMPTY_ATSTART)
     assert match is not None
-    assert match.lastindex == 3
-    no_jit = pcre.search(pattern, subject, pcre.Flag.NOTEMPTY_ATSTART | pcre.Flag.NO_JIT)
-    assert no_jit is not None
-    assert no_jit.lastindex == match.lastindex
+    assert match.span() == (0, 1)
+    assert (match.lastindex, match.lastgroup) == (2, "outer")
 
 
 def test_lastindex_falls_back_when_replay_pattern_is_too_large() -> None:
@@ -136,41 +135,52 @@ def test_lastindex_matches_stdlib_re_with_pos_and_endpos(
             ), (pattern, subject, pos, endpos)
 
 
-def test_jit_stack_limit_falls_back_to_interpreter() -> None:
+def test_long_jit_match_matches_stdlib(require_jit_backend: None) -> None:
     subject = "ab" * 20000 + "c"
     expected = re.match(r"(a|b)*c", subject)
     assert expected is not None
 
-    match = pcre.match(r"(a|b)*c", subject)
+    match = pcre.match(r"(a|b)*c", subject, pcre.Flag.JIT)
     assert match is not None
     assert match.span() == expected.span() == (0, 40001)
     assert match.lastindex == expected.lastindex == 1
 
 
-def test_jit_stack_limit_fallback_is_exercised_with_small_stack() -> None:
-    # A deliberately tiny JIT stack guarantees PCRE2_ERROR_JIT_STACKLIMIT; the
-    # public call must still succeed through the interpreter retry.
+@pytest.mark.parametrize(
+    "method", ["match", "finditer", "findall", "split", "sub", "subn"]
+)
+def test_small_jit_stack_retries_in_the_interpreter(
+    method: str, require_jit_backend: None
+) -> None:
     subject = "ab" * 20000 + "c"
+    pattern = pcre.compile(r"(?:a|b)*c", pcre.Flag.JIT)
+    operations = {
+        "match": (lambda: pattern.match(subject).span(), (0, len(subject))),
+        "finditer": (
+            lambda: [match.span() for match in pattern.finditer(subject)],
+            [(0, len(subject))],
+        ),
+        "findall": (lambda: pattern.findall(subject), [subject]),
+        "split": (lambda: pattern.split(subject), ["", ""]),
+        "sub": (lambda: pattern.sub("-", subject), "-"),
+        "subn": (lambda: pattern.subn("-", subject), ("-", 1)),
+    }
+    run, expected = operations[method]
+    old_depth_limit = pcre.configure_match_limits()["depth_limit"]
+    try:
+        # The depth limit applies only to interpreted matching. It lets us
+        # distinguish successful native execution from an interpreter retry.
+        pcre.configure_match_limits(depth_limit=1)
+        with _jit_stack_limits(32 * 1024, 8 * 1024 * 1024):
+            assert run() == expected
+        with _jit_stack_limits(32 * 1024, 64 * 1024):
+            with pytest.raises(pcre.PcreErrorDepthlimit):
+                run()
+    finally:
+        pcre.configure_match_limits(depth_limit=old_depth_limit)
+
     with _jit_stack_limits(32 * 1024, 64 * 1024):
-        match = pcre.match(r"(a|b)*c", subject)
-        assert match is not None
-        assert match.span() == (0, 40001)
-        assert match.lastindex == 1
-
-
-def test_jit_stack_limit_fallback_covers_iteration_helpers() -> None:
-    subject = "ab" * 20000 + "c"
-    with _jit_stack_limits(32 * 1024, 64 * 1024):
-        assert [m.span() for m in pcre.finditer(r"(?:a|b)*c", subject)] == [(0, 40001)]
-        assert pcre.findall(r"(?:a|b)*c", subject) == [subject]
-        assert pcre.split(r"(?:a|b)*c", subject) == ["", ""]
-        assert pcre.sub(r"(?:a|b)*c", "-", subject) == "-"
-
-
-def test_jit_stack_limit_fallback_covers_substitute() -> None:
-    subject = "ab" * 20000 + "c"
-    with _jit_stack_limits(32 * 1024, 64 * 1024):
-        assert pcre.subn(r"(?:a|b)*c", "-", subject)[1] == 1
+        assert run() == expected
 
 
 def test_default_jit_stack_max_is_raised() -> None:

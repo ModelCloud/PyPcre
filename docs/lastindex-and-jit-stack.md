@@ -123,4 +123,7 @@ python -m pytest -q \
 ```
 
 Run the same command with the free-threaded interpreter to confirm the fix is
-vendor- and GIL-independent.
+compatible with that interpreter. The stack retry tests require a linked
+PCRE2 library with usable JIT support. They skip on interpreter-only builds,
+where the remaining tests still check capture replay. The retry tests use an
+interpreter depth limit to distinguish the fallback from a successful JIT call.

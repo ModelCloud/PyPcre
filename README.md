@@ -515,6 +515,13 @@ Linux distributions (Debian, Ubuntu, Fedora/RHEL/CentOS, openSUSE, Alpine),
 FreeBSD, and macOS (including Homebrew) to locate the headers and
 libraries.
 
+The linked PCRE2 version determines available syntax and options. Inspect it
+with `python -c 'from pcre import pcre_ext_c; print(pcre_ext_c.get_library_version())'`.
+[Perl-style extended classes](https://www.pcre2.org/doc/pcre2pattern/#_perl_extended_character_classes)
+such as `(?[[a-z] & [^aeiou]])` and `Flag.ALT_EXTENDED_CLASS` require PCRE2
+10.45 or later. Use the pinned 10.46 source build when the system library
+lacks a feature your patterns need.
+
 If your system ships `libpcre2-8` under `/usr` but you also maintain a
 manually built copy under `/usr/local`, export `PYPCRE_LIBRARY_PATH` (and, if
 needed, a matching `PYPCRE_INCLUDE_DIR`) so the build links against the desired
