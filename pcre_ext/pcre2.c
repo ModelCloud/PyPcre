@@ -6137,16 +6137,77 @@ skip_pattern_directives(const char *pattern, Py_ssize_t length)
     return offset;
 }
 
+/* PCRE2 extended mode ignores Unicode Pattern_White_Space. */
+static Py_ssize_t
+extended_space_width(const char *p, const char *end, int utf)
+{
+    const unsigned char *bytes = (const unsigned char *)p;
+    unsigned char c = bytes[0];
+    if (c == ' ' || (c >= '\t' && c <= '\r')) {
+        return 1;
+    }
+    if (!utf) {
+        uint32_t unicode = 0;
+        if (c == 0x85) {
+            (void)pcre2_config(PCRE2_CONFIG_UNICODE, &unicode);
+        }
+        return unicode != 0;
+    }
+    if (end - p >= 2 && c == 0xc2 && bytes[1] == 0x85) {
+        return 2;
+    }
+    if (end - p >= 3 && c == 0xe2 && bytes[1] == 0x80 &&
+        ((bytes[2] | 1) == 0x8f || (bytes[2] | 1) == 0xa9)) {
+        return 3;
+    }
+    return 0;
+}
+
+static const char *
+skip_ignored_prefix(const char *p, const char *end, uint32_t options, uint32_t newline)
+{
+    int utf = (options & PCRE2_UTF) != 0;
+    while (p < end) {
+        if (end - p >= 3 && memcmp(p, "(?#", 3) == 0) {
+            const char *close = memchr(p + 3, ')', (size_t)(end - p - 3));
+            p = close == NULL ? end : close + 1;
+        } else if (end - p >= 4 && memcmp(p, "\\Q\\E", 4) == 0) {
+            p += 4;
+        } else if (end - p >= 2 && p[0] == '\\' && p[1] == 'E') {
+            p += 2;
+        } else if ((options & (PCRE2_EXTENDED | PCRE2_EXTENDED_MORE)) != 0) {
+            if (*p == '#') {
+                p = skip_extended_comment(p + 1, end, newline, utf);
+            } else {
+                Py_ssize_t width = extended_space_width(p, end, utf);
+                if (width == 0) {
+                    break;
+                }
+                p += width;
+            }
+        } else {
+            break;
+        }
+    }
+    return p;
+}
+
 static uint32_t
-apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t options)
+apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t options,
+                             uint32_t newline)
 {
     if ((options & PCRE2_LITERAL) != 0) {
         return options;
     }
 
     const uint32_t extended_mask = PCRE2_EXTENDED | PCRE2_EXTENDED_MORE;
+    const char *end = pattern + length;
     Py_ssize_t offset = skip_pattern_directives(pattern, length);
-    while (length - offset >= 3 && pattern[offset] == '(' && pattern[offset + 1] == '?') {
+    while (offset < length) {
+        offset = (Py_ssize_t)(skip_ignored_prefix(pattern + offset, end, options, newline) - pattern);
+        if (length - offset < 3 || pattern[offset] != '(' || pattern[offset + 1] != '?') {
+            break;
+        }
         Py_ssize_t cursor = offset + 2;
         uint32_t reset_mask = 0;
         if (pattern[cursor] == '^') {
@@ -6475,7 +6536,8 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
     pattern->compile_options = apply_leading_inline_options(
         PyBytes_AS_STRING(pattern_bytes),
         pattern_length,
-        pattern->compile_options
+        pattern->compile_options,
+        pattern->newline
     );
     pattern->first_literal_caseless =
         (pattern->compile_options & PCRE2_CASELESS) != 0;

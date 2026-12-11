@@ -185,6 +185,7 @@ int coerce_jit_argument(PyObject *value, int default_value, int *out, int *is_ex
 Py_ssize_t ascii_prefix_length(const char *data, Py_ssize_t max_len);
 int ensure_valid_utf8_for_bytes_subject(PatternObject *pattern, int subject_is_bytes, const char *data, Py_ssize_t length);
 int ascii_vector_mode(void);
+const char *skip_extended_comment(const char *start, const char *end, uint32_t newline, int utf);
 PyObject *module_translate_unicode_escapes(PyObject *module, PyObject *arg);
 PyObject *module_cpu_ascii_vector_mode(PyObject *module, PyObject *args);
 PyObject *module_escape(PyObject *module,
