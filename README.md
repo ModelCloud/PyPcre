@@ -263,6 +263,12 @@ numbers = pattern.findall(b"line 1\nline 22")
   returns `">x\n>"`. The option also works with inline `(?m)`.
 - Errors are raised as `pcre.PcreError`; `error` and `PatternError` are kept as
   compatibility aliases.
+  Engine errors include a numeric `code`, a symbolic `macro` for known
+  errors, and `error_code` for the corresponding enum member when available.
+  Python-side failures without an engine code report `error_code is None`.
+  A compile error's `offset` is a byte offset in the pattern passed to PCRE2.
+  Text uses UTF-8 bytes, and enabled Unicode escape translation can change
+  the pattern before compilation.
 - Contiguous buffer-protocol subjects (`mmap.mmap`, `bytearray`, `array.array`,
   `memoryview`) are matched over their raw bytes, including multi-byte array
   elements. For matching directly against these buffers, `Match.string`
