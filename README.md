@@ -579,6 +579,14 @@ such as `(?[[a-z] & [^aeiou]])` and `Flag.ALT_EXTENDED_CLASS` require PCRE2
 10.45 or later. Use the pinned 10.46 source build when the system library
 lacks a feature your patterns need.
 
+Matching semantics can also change with the linked version. With Unicode
+properties enabled, as they are by default for text patterns, PCRE2 10.43
+added nonspacing marks and all connector punctuation to `\w`. This also
+changes word boundaries (`\b`). For example,
+`pcre.findall(r"\b\w+\b", "e\u0301")` returns `["e"]` with PCRE2 10.42
+and `["e\u0301"]` with 10.46. Use the same PCRE2 version across environments
+when you need reproducible matching.
+
 If your system ships `libpcre2-8` under `/usr` but you also maintain a
 manually built copy under `/usr/local`, export `PYPCRE_LIBRARY_PATH` (and, if
 needed, a matching `PYPCRE_INCLUDE_DIR`) so the build links against the desired

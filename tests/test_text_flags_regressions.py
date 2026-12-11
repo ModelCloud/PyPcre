@@ -4,6 +4,11 @@
 import pcre
 import pytest
 
+_PCRE2_VERSION = tuple(
+    int(part)
+    for part in pcre.pcre_ext_c.PCRE2_VERSION.split()[0].partition("-")[0].split(".")[:2]
+)
+
 
 def test_ascii_classes_leave_text_wildcards_unicode_aware():
     assert pcre.compile(".", pcre.ASCII).findall("é") == ["é"]
@@ -95,7 +100,17 @@ def test_inline_option_text_is_literal_in_literal_mode(source):
         ),
         ("(*UTF)(*CRLF)(?i)a", 0, pcre.Flag.CASELESS | pcre.Flag.UTF, 0, "A"),
         ("(*UTF)(?-i)a", pcre.Flag.CASELESS, pcre.Flag.UTF, pcre.Flag.CASELESS, "a"),
-        ("(?aT)(?r)(?)(?i)a", 0, pcre.Flag.CASELESS, 0, "A"),
+        pytest.param(
+            "(?aT)(?r)(?)(?i)a",
+            0,
+            pcre.Flag.CASELESS,
+            0,
+            "A",
+            marks=pytest.mark.skipif(
+                _PCRE2_VERSION < (10, 43),
+                reason="inline ASCII and caseless restrictions require PCRE2 10.43",
+            ),
+        ),
         ("(?i:a)", 0, 0, pcre.Flag.CASELESS, "A"),
     ],
 )
