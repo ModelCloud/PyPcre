@@ -543,6 +543,12 @@ static int abi_iterator_next(pypcre_match_iterator *iterator, size_t *start,
         iterator->status = abi_scan_next(
             iterator->pattern, iterator->state, iterator->subject, iterator->length,
             &iterator->offset, &iterator->options, start, end);
+        if (iterator->status <= 0) {
+            match_state_free(iterator->state);
+            iterator->state = NULL;
+            abi_free(iterator->pattern);
+            iterator->pattern = NULL;
+        }
     }
     return iterator->status;
 }
