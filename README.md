@@ -378,6 +378,8 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
   map 1:1 to PCRE2 options (`IGNORECASE→CASELESS`, `MULTILINE→MULTILINE`,
   `DOTALL→DOTALL`, `VERBOSE→EXTENDED`); passing unsupported stdlib flags
   raises a compatibility `ValueError` to prevent silent divergences.
+  PyPcre accepts `re.UNICODE` as a no-op on text, bytes, and already
+  compiled patterns. Use `Flag.UTF` to enable UTF-8 mode on byte patterns.
 - `pcre.escape()` follows stdlib `re.escape` behavior for byte and text patterns.
 - String patterns enable Unicode behavior by default. Byte patterns do not.
 
