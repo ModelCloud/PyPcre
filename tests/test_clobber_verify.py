@@ -457,6 +457,16 @@ def _run_workers(target, duration: float, failures: _Failures, seed: int, ops: l
 _DIFFERENTIAL_FLAGS = pcre.Flag.ALT_CIRCUMFLEX
 
 
+def _invalid_oracle_spans(match) -> bool:
+    # Python 3.10's re can leave an inverted capture after backtracking.
+    # Reading that capture raises SystemError, so it cannot serve as the oracle.
+    return (
+        sys.version_info[:2] == (3, 10)
+        and match is not None
+        and any(start > end for start, end in match.regs)
+    )
+
+
 def test_stdlib_differential_flags_match_final_empty_line():
     expression = r"(?m)^"
     subject = "line\n"
@@ -540,21 +550,27 @@ def _differential_case(
                 got_m = getattr(compiled, op)(subject, pos, endpos)
                 want_m = getattr(oracle, op)(subject, pos, endpos)
                 _check_invariants(got_m, subject, where=f"{op} seed={seed}")
+                if _invalid_oracle_spans(want_m):
+                    return
                 got, want = _match_signature(got_m), _match_signature(want_m)
                 if got != want:
                     fail(op, got, want)
                     return
 
+            got_iter = [_match_signature(m) for m in compiled.finditer(subject)]
+            want_iter = []
+            for match in oracle.finditer(subject):
+                if _invalid_oracle_spans(match):
+                    return
+                want_iter.append(_match_signature(match))
+            if got_iter != want_iter:
+                fail("finditer", got_iter, want_iter)
+                return
+
             got_all = compiled.findall(subject)
             want_all = oracle.findall(subject)
             if got_all != want_all:
                 fail("findall", got_all, want_all)
-                return
-
-            got_iter = [_match_signature(m) for m in compiled.finditer(subject)]
-            want_iter = [_match_signature(m) for m in oracle.finditer(subject)]
-            if got_iter != want_iter:
-                fail("finditer", got_iter, want_iter)
                 return
 
             maxsplit = rng.randint(0, 3)
