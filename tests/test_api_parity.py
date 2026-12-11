@@ -457,6 +457,23 @@ def test_branch_reset_duplicate_names_follow_occurrence_order(encode, empty_matc
     assert match.expand(template) == pattern.sub(template, subject) == encode("a")
 
 
+@pytest.mark.parametrize("encode", [str, str.encode])
+@pytest.mark.parametrize(
+    "source",
+    [r"(?<outer>(a)(b)(*ACCEPT))", r"(?=(?<outer>(a)(b)(*ACCEPT)))ab"],
+    ids=["match", "assertion"],
+)
+def test_accept_reports_implicitly_closed_captures(encode, source, empty_match_flags):
+    pattern = pcre.compile(encode(source), empty_match_flags)
+    match = pattern.fullmatch(encode("ab"))
+
+    assert match is not None
+    assert match.groups() == (encode("ab"), encode("a"), encode("b"))
+    assert match.group("outer") == encode("ab")
+    assert match.span("outer") == (0, 2)
+    assert match.regs == ((0, 2), (0, 2), (0, 1), (1, 2))
+
+
 def test_match_attributes_bytes():
     pattern = pcre.compile(br"(a)(b)")
     match = pattern.search(b"zzabzz", pos=2)

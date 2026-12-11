@@ -109,6 +109,11 @@ flowchart TD
   against `re` for every `pos`/`endpos` pair on a parametrised corpus.
 - The highest-participating-group fallback only applies when the exact replay
   is impossible. It is documented here so callers know the degradation mode.
+- With PCRE2's `(*ACCEPT)` verb, `lastindex` and `lastgroup` are best-effort.
+  PCRE2 may close open groups after the final callout or transfer captures out
+  of a successful assertion without updating the last capture index. The
+  reported capture values and spans still reflect the match. See
+  [issue #423](https://github.com/ModelCloud/PyPcre/issues/423).
 - Raising the JIT stack cap does not change results; the interpreter retry is
   what guarantees correctness when a subject needs more than the cap.
 
