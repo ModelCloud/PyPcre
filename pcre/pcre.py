@@ -248,7 +248,8 @@ def _apply_regex_compat(pattern: Any, enabled: bool, flags: int = 0) -> Any:
         return pattern
     options = flags & int(
         Flag.EXTENDED | Flag.EXTENDED_MORE | Flag.LITERAL | Flag.ALT_BSUX |
-        Flag.ALLOW_EMPTY_CLASS | Flag.ALT_EXTENDED_CLASS | Flag.ALT_VERBNAMES
+        Flag.ALLOW_EMPTY_CLASS | Flag.ALT_EXTENDED_CLASS | Flag.ALT_VERBNAMES |
+        Flag.MATCH_INVALID_UTF
     )
     options |= _apply_default_unicode_flags(pattern, flags) & _pcre2.PCRE2_UTF
     return _pcre2.translate_unicode_escapes(pattern, options)
