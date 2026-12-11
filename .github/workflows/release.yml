@@ -118,9 +118,8 @@ jobs:
           CIBW_BEFORE_ALL_LINUX: git config --global --add safe.directory '/project/*'
           CIBW_TEST_COMMAND: python -I -c "import pcre; assert pcre.search('abc', 'abc')"
         run: |
-          uv pip install cibuildwheel==3.4.1 --system
           export CIBW_BUILD="cp${PYTHON_SELECTOR//./}-manylinux_x86_64"
-          python -m cibuildwheel --output-dir dist
+          uvx --python 3.14 --from cibuildwheel==3.4.1 cibuildwheel --output-dir dist
 
       - name: Compile
         if: runner.os != 'Linux'
