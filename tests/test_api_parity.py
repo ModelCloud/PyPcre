@@ -365,6 +365,34 @@ def test_match_attributes_align_with_re():
     assert match.expand(r"<\1-\g<word>>") == "<a-b>"
 
 
+@pytest.mark.parametrize("flags", [0, Flag.NO_JIT])
+def test_match_accepts_index_protocol_for_capture_selection(flags):
+    class Capture:
+        def __index__(self):
+            return 1
+
+    capture = Capture()
+    source = r"(a)(?P<optional>b)?"
+    expected = re.match(source, "a")
+    match = pcre.match(source, "a", flags)
+    assert match[capture] == expected[capture]
+    assert match.group(capture, "optional") == expected.group(capture, "optional")
+    assert match.start(capture) == expected.start(capture)
+    assert match.end(capture) == expected.end(capture)
+    assert match.span(capture) == expected.span(capture)
+
+
+def test_match_out_of_range_capture_selectors_raise_index_error():
+    class Capture:
+        def __index__(self):
+            return 10 ** 30
+
+    match = pcre.match(r"(a)", "a")
+    for capture in [Capture(), 10 ** 30, -(10 ** 30)]:
+        with pytest.raises(IndexError):
+            match.group(capture)
+
+
 def test_match_attributes_bytes():
     pattern = pcre.compile(br"(a)(b)")
     match = pattern.search(b"zzabzz", pos=2)
