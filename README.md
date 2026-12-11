@@ -35,10 +35,10 @@ PyPcre pairs Python's familiar `re`-compatible API with the real `PCRE2` engine.
 ### Big Wins 🏆
 
 - 🧬 **Full power of PCRE2**: PyPcre uses the real `PCRE2` engine, so you get native compile options, semantics, JIT, and upstream tuning.
-- 🔥 **More expressive regex syntax**: `PCRE2` supports constructs beyond stdlib `re`, including atomic groups `(?>...)`, possessive quantifiers `++`, branch-reset groups `(?|...)`, richer lookarounds, and backtracking control verbs like `(*SKIP)(*FAIL)`.
+- 🔥 **More expressive regex syntax**: `PCRE2` supports constructs beyond stdlib `re`, including branch-reset groups `(?|...)`, richer lookarounds, and backtracking control verbs like `(*SKIP)(*FAIL)`. Python's `re` also supports atomic groups and possessive quantifiers starting in Python 3.11.
 - 🧵 **Thread-safe into `nogil`**: PyPcre is built for `PYTHON_GIL=0`, with CI coverage and `parallel_map()` for multi-subject fan-out.
 - ⚡ **Fast on real workloads**: `PCRE2` JIT plus cached compiled patterns lets PyPcre match or beat `re` and `regex` on many common scans, especially multiline searches, lookaround-heavy patterns, and free-threaded execution.
-- 🛡️ **Safer operational story**: PyPcre prefers the system `libpcre2-8` shared library so normal OS package updates can bring security and bug-fix benefits without a bundled fork.
+- 🛡️ **Safer operational story**: Source builds that link to shared system `libpcre2-8` inherit updates from the OS. Bundled wheels receive PCRE2 fixes through PyPcre wheel updates.
 - ✅ **Validated thoroughly**: the project runs API, fuzz, concurrency, and memory-safety tests.
 
 ### Quick Comparison 🥊
@@ -50,9 +50,9 @@ PyPcre pairs Python's familiar `re`-compatible API with the real `PCRE2` engine.
 | Syntax power | Very rich ✅ | More limited | Rich, but different from `PCRE2` |
 | JIT execution | `PCRE2` JIT ✅ | No | No |
 | `re`-compatible API surface | Stable and familiar ✅ | Native | Similar, but not the main goal |
-| Free-threaded support | Built and tested for `PYTHON_GIL=0` ✅ | No explicit free-threaded support | No explicit free-threaded fan-out layer |
+| Free-threaded support | Built and tested for `PYTHON_GIL=0` ✅ | Supported on free-threaded CPython | No built-in subject fan-out layer |
 | Built-in threaded subject fan-out | `parallel_map()` ✅ | No | No |
-| System library updates | Uses system `libpcre2-8` by default ✅ | N/A | N/A |
+| System library updates | System-linked builds inherit OS updates | N/A | N/A |
 
 ### Benchmark Highlights 🏁
 
@@ -114,32 +114,40 @@ both interpreters on the Apple host.
 
 #### `findall` — large multiline and lookaround workloads
 
+Measured on macOS arm64 with CPython 3.14.10, PCRE2 10.46 JIT, and
+`regex` 2026.12.10. Each value is the minimum of seven runs with compiled
+patterns. [The harness](benchmarks/competitor_bench.py) checks result counts
+before timing. The multiline fixtures contain 100,000 records each, with
+50,000 matching log lines and 100,000 matching names.
+
 | Workload | PyPcre (ms) | `re` (ms) | `regex` (ms) | PyPcre edge |
 | --- | ---: | ---: | ---: | --- |
-| Extract `WARN` / `ERROR` lines (multiline) | `0.471` | `15.098` | `16.281` | **32.1x** vs `re`, **34.6x** vs `regex` |
-| Per-line full-name extraction (multiline) | `0.588` | `14.305` | `8.000` | **24.3x** vs `re`, **13.6x** vs `regex` |
-| Lookbehind + negative-lookahead tokens | `1.013` | `6.129` | `5.267` | **6.1x** vs `re`, **5.2x** vs `regex` |
+| Extract `WARN` / `ERROR` lines (multiline) | `5.337` | `19.092` | `21.052` | **3.6x** vs `re`, **3.9x** vs `regex` |
+| Per-line full-name extraction (multiline) | `3.607` | `12.451` | `9.827` | **3.5x** vs `re`, **2.7x** vs `regex` |
+| Lookbehind + negative-lookahead tokens | `1.884` | `5.726` | `6.966` | **3.0x** vs `re`, **3.7x** vs `regex` |
 
 Patterns used:
 
 ```python
-# WARN/ERROR lines and full-name extraction
-^(?:WARN|ERROR).*?$        # with re.MULTILINE / pcre.Flag.MULTILINE
-^[A-Z][a-z]+ [A-Z][a-z]+   # with re.MULTILINE / pcre.Flag.MULTILINE
-
-# lookbehind + negative lookahead
-(?:(?<=foo)bar|baz)(?!qux)
+# Compile the first two patterns with the multiline flag.
+logs = r"^(?:WARN|ERROR).*?$"
+names = r"^[A-Z][a-z]+ [A-Z][a-z]+"
+tokens = r"(?:(?<=foo)bar|baz)(?!qux)"
 ```
 
 #### `finditer` — same workloads
 
-Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled. A reproducible version lives in [`benchmarks/finditer_bench.py`](benchmarks/finditer_bench.py).
+Measured with the same interpreter and library versions. The
+[finditer harness](benchmarks/finditer_bench.py) materializes the full iterator
+during each measurement. The Unicode property workload is available for
+PyPcre and `regex`.
 
 | Workload | PyPcre (ms) | `re` (ms) | `regex` (ms) | PyPcre edge |
 | --- | ---: | ---: | ---: | --- |
-| Extract `WARN` / `ERROR` lines | `0.449` | `17.145` | `16.175` | **38.2x** vs `re`, **36.0x** vs `regex` |
-| Per-line full-name extraction | `0.564` | `16.258` | `7.874` | **28.8x** vs `re`, **14.0x** vs `regex` |
-| Lookbehind + negative lookahead | `1.942` | `8.548` | `6.037` | **4.4x** vs `re`, **3.1x** vs `regex` |
+| Extract `WARN` / `ERROR` lines | `6.930` | `20.134` | `20.642` | **2.9x** vs `re`, **3.0x** vs `regex` |
+| Per-line full-name extraction | `8.640` | `15.921` | `10.909` | **1.8x** vs `re`, **1.3x** vs `regex` |
+| Lookbehind + negative lookahead | `5.575` | `8.377` | `8.147` | **1.5x** vs `re`, **1.5x** vs `regex` |
+| Unicode word/space scan | `3.618` | — | `6.197` | **1.7x** vs `regex` |
 
 #### `sub` / `subn` — high-volume replacement workloads
 
@@ -170,16 +178,15 @@ A reproducible version lives in [`benchmarks/split_bench.py`](benchmarks/split_b
 
 ### Free-Threaded Benchmark Highlights 🧵
 
-Measured on the same Apple arm64 `Python 3.14.0rc2` free-threaded build with `8` threads fanning out over split copies of each workload. Values are medians of three outer runs; lower is better.
-
-A reproducible version lives in [`benchmarks/free_threaded_bench.py`](benchmarks/free_threaded_bench.py).
+Measured on macOS arm64 with free-threaded CPython 3.14.10, PCRE2 10.46 JIT,
+and `regex` 2026.12.10. The [free-threaded harness](benchmarks/free_threaded_bench.py)
+splits each workload at line boundaries and runs it in an eight-worker
+executor. Values are the minimum of seven runs, including executor startup.
 
 | Workload | PyPcre (ms) | `re` (ms) | `regex` (ms) | PyPcre edge |
 | --- | ---: | ---: | ---: | --- |
-| Extract `WARN` / `ERROR` lines (`findall`) | `0.401` | `2.430` | `2.626` | **6.1x** vs `re`, **6.6x** vs `regex` |
-| Per-line full-name extraction (`findall`) | `0.462` | `2.351` | `1.477` | **5.1x** vs `re`, **3.2x** vs `regex` |
-
-PyPcre is the stronger all-around choice when you want more than the baseline: full `PCRE2` features, more expressive syntax, JIT, explicit free-threaded support, and a stable `re`-compatible API surface. It keeps Python ergonomics while giving you a substantially more capable engine. 🚀
+| Extract `WARN` / `ERROR` lines (`findall`) | `1.802` | `3.711` | `3.954` | **2.1x** vs `re`, **2.2x** vs `regex` |
+| Per-line full-name extraction (`findall`) | `2.029` | `3.151` | `4.695` | **1.6x** vs `re`, **2.3x** vs `regex` |
 
 ## Installation 📦
 
@@ -187,7 +194,7 @@ PyPcre is the stronger all-around choice when you want more than the baseline: f
 pip install PyPcre
 ```
 
-By default, the package links against the system `libpcre2-8` shared library for fast installs and to inherit OS security updates. See [Building](#building) for manual build details.
+Linux x86_64 release wheels include a pinned PCRE2 library. Source builds use the system `libpcre2-8` by default when available. See [Building](#building) for manual build details.
 
 ## Platform Support (Validated) ✅
 
@@ -209,7 +216,7 @@ The high-level API stays close to the standard library, so most existing `re` co
 ```python
 from pcre import compile, findall, match, search, Flag
 
-if match(r"(?P<word>\\w+)", "hello world"):
+if match(r"(?P<word>\w+)", "hello world"):
     print("found word")
 
 pattern = compile(rb"\d+", flags=Flag.MULTILINE)
@@ -272,7 +279,7 @@ The header ships in the `pcre` package under `include/pypcre_abi.h`. Bump
 ```python
 from pcre import compile, Flag
 
-pattern = compile(r"(?P<name>[A-Za-z]+)", flags=Flag.CASELESS)
+pattern = compile(r"User: (?P<name>[A-Za-z]+)", flags=Flag.CASELESS)
 match = pattern.search("User: alice")
 print(match.group("name"))  # alice
 ```
@@ -316,8 +323,7 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
   map 1:1 to PCRE2 options (`IGNORECASE→CASELESS`, `MULTILINE→MULTILINE`,
   `DOTALL→DOTALL`, `VERBOSE→EXTENDED`); passing unsupported stdlib flags
   raises a compatibility `ValueError` to prevent silent divergences.
-- `pcre.escape()` delegates directly to `re.escape` for byte and text
-  patterns so escaping semantics remain identical.
+- `pcre.escape()` follows stdlib `re.escape` behavior for byte and text patterns.
 - String patterns enable Unicode behavior by default. Byte patterns do not.
 
 ### `regex` package compatibility 🔄
@@ -331,8 +337,9 @@ translate those escapes automatically when compiling patterns. Escapes inside
 ```python
 from pcre import compile, Flag
 
-pattern = compile(r"\\U0001F600", flags=Flag.COMPAT_UNICODE_ESCAPE)
-assert pattern.pattern == r"\\x{0001F600}"
+pattern = compile(r"\U0001F600", flags=Flag.COMPAT_UNICODE_ESCAPE)
+assert pattern.pattern == r"\x{0001F600}"
+assert pattern.fullmatch("😀")
 ```
 
 Set the default behavior globally with `pcre.configure(compat_regex=True)`
@@ -370,13 +377,13 @@ the conversion without repeating the flag.
   scratch buffers remain thread-scoped and are released when that thread exits.
   Oversized patterns and templates are not retained.
 - 🛑 `pcre.configure_match_limits(match_limit=..., depth_limit=..., heap_limit=...)`
-  bounds the work any single match may do, process-wide (PCRE2's
-  `pcre2_set_match_limit` / `depth_limit` / `heap_limit`; the heap limit is in
-  KiB). A match that exceeds a limit raises `PcreError` (`MATCHLIMIT`,
-  `DEPTHLIMIT` or `HEAPLIMIT`) instead of running unbounded, which is useful
-  for untrusted patterns or subjects. `0` restores the PCRE2 build default.
-  PCRE2 counts the match limit per start position, so a search over `n`
-  characters can still take up to `n × match_limit` steps.
+  sets the process-wide defaults for Python matching. `match_limit` applies
+  to interpreted and JIT matches. `depth_limit` and `heap_limit` (in KiB)
+  apply to interpreted matches, including interpreter retries after a JIT
+  fallback. JIT uses its own stack limit. A match exceeding an applicable
+  limit raises `PcreError`. A value of `0` restores the PCRE2 build default. PCRE2
+  counts the match limit per start position, so a search over `n` characters
+  can still take up to `n × match_limit` steps.
 - 🧵 `pcre.configure_threads()`, `pcre.configure_thread_pool()`,
   `shutdown_thread_pool()`, `Flag.THREADS`, and `Flag.NO_THREADS` are available
   if you want to opt into or restrict threaded execution. A
