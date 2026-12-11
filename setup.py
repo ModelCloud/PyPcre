@@ -204,10 +204,6 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
     if env_cflags:
         extra_compile_args.extend(shlex.split(env_cflags))
 
-    env_ldflags = os.environ.get("PYPCRE_LDFLAGS")
-    if env_ldflags:
-        extra_link_args.extend(shlex.split(env_ldflags))
-
     has_std_flag = any(
         flag.lower().startswith("/std:") or flag.startswith("-std=") for flag in extra_compile_args
     )
@@ -298,6 +294,7 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
         extra_link_args = [p for p in extra_link_args if p.lower().endswith(".lib")]
 
     extra_link_args = filter_with_real_path(extra_link_args)
+    extra_link_args.extend(shlex.split(os.environ.get("PYPCRE_LDFLAGS", "")))
     config = {
         "include_dirs": include_dirs,
         "library_dirs": library_dirs,
@@ -314,6 +311,10 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
 class PyPcreBuildExt(build_ext):
     def build_extensions(self):
+        config = collect_build_config()
+        for extension in self.extensions:
+            for name, values in config.items():
+                setattr(extension, name, values)
         version = self.distribution.get_version()
         self.compiler.define_macro("PYPCRE_VERSION", f'"{version}"')
         super().build_extensions()
@@ -323,7 +324,6 @@ EXTENSION = Extension(
     name="pcre_ext_c",
     sources=MODULE_SOURCES,
     depends=["pyproject.toml"],
-    **collect_build_config(),
 )
 
 setup(

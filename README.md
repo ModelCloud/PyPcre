@@ -399,8 +399,11 @@ or more of the following environment variables prior to invoking the build
 - `PYPCRE_CFLAGS`
 - `PYPCRE_LDFLAGS`
 
-If you would rather force a source build, set `PYPCRE_BUILD_FROM_SOURCE=1`
-before installing.
+Set `PYPCRE_BUILD_FROM_SOURCE=1` before installing to build the pinned PCRE2
+library. A checkout with an uninitialized PCRE2 submodule can fetch the
+pinned dependency during extension compilation. On Windows, CMake defaults
+to the architecture of the Python extension target and honors an explicit
+`CMAKE_GENERATOR` or `CMAKE_GENERATOR_PLATFORM`.
 
 When `pkg-config` is available, the build automatically picks up the
 required include and link flags via `pkg-config --cflags/--libs libpcre2-8`.
