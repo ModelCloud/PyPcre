@@ -14,6 +14,7 @@ description = "Modern, GIL-friendly, Fast Python bindings for PCRE2 with auto ca
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
+license-files = ["LICENSE", "LICENSE-PCRE2.md", "LICENSE-SLJIT.txt"]
 authors = [
     { name = "ModelCloud", email = "qubitium@modelcloud.ai" },
 ]

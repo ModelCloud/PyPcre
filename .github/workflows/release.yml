@@ -64,6 +64,7 @@ jobs:
         run: |
           twine check dist/*
           uv pip install dist/* --system
+          python -I .github/scripts/check_distribution.py
 
       - name: Upload source artifact
         uses: actions/upload-artifact@v7
@@ -137,7 +138,7 @@ jobs:
           echo "WHL_NAME=$whl" >> $GITHUB_ENV
           twine check dist/$whl
           uv pip install dist/* --system
-          python -I -c "import pcre; assert pcre.search('abc', 'abc')"
+          python -I .github/scripts/check_distribution.py
           if [ "$RUNNER_OS" = "macOS" ]; then
             python -I -c "import pcre; assert pcre.compile('abc', pcre.Flag.JIT).search('abc')"
           fi
