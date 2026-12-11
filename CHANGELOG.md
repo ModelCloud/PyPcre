@@ -9,8 +9,50 @@ Release history for PyPcre. The newest releases are summarized in the
 [README](README.md#latest-news); the full GitHub release history is at
 <https://github.com/ModelCloud/PyPcre/releases>.
 
+## 0.9.0
+
+Unreleased. These notes describe the development version on `main`.
+
+### API and matching
+
+- Add C ABI v3 pull iterators for streaming non-empty match spans. Iterators
+  own the subject snapshot and retain the pattern. The v1 and v2 functions
+  remain accessible through the same capsule.
+- Align JIT and interpreted matching for execution-time anchors, bounded
+  matches, partial results, and CRLF progression. Preserve the original
+  matching configuration for `finditer` and capture replay.
+- Fix Unicode capture offsets, named replacement references, and binary
+  replacement templates on CPython 3.10. Improve compatibility for
+  `Match.expand()`, buffer subjects, and integer-like capture selectors.
+  `Pattern.flags` reports effective native compile options, including
+  supported leading inline settings.
+- Keep the extension in CPython's main interpreter. On older supported
+  interpreters, a subinterpreter can no longer claim process-global state
+  and prevent subsequent imports in the main interpreter.
+
+### Performance and resources
+
+- Release oversized native match allocations and terminal iterator state.
+  Defer Python iterator scratch allocation until the first advance. Reuse
+  eligible buffer exports and avoid repeated copies and decoding in common
+  binary match and substitution paths.
+- Reuse configured worker pools in `parallel_map()`, run small batches
+  inline, and balance batches that mix large and small inputs. Keep cached
+  source compilation independent of per-wrapper threading policy changes.
+
+### Builds and documentation
+
+- Make source archives reproducible with `SOURCE_DATE_EPOCH` and include the
+  PCRE2 and SLJIT license notices in the artifacts. Fix editable wheel tagging,
+  honor explicit PCRE2 paths and target `pkg-config`, and keep the ABI header
+  in installed distributions.
+- Publish Python and native API references, installation guidance, and
+  runnable examples in the [PyPcre wiki](https://github.com/ModelCloud/PyPcre/wiki).
+
 ## Release history
 
+* 12/11/2026 **[0.8.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.8.0)** added the C ABI v2 streaming callback and native interpreter fallback when JIT is unavailable.
+* 12/10/2026 **[0.7.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.7.0)** introduced the C ABI v1 and fixed equal-offset caching in `finditer`.
 * 11/14/2026 **[0.6.6](https://github.com/ModelCloud/PyPcre/releases/tag/v0.6.6)**: Replayed `Match.lastindex` from the original match call with JIT-stack-exhaustion fallback, bounded long matches and free-threaded detach, bounded named references in `Match.expand`, documented buffer snapshot cost, and hardened the pinned-PCRE2 build. 🛡️🧵
 * 10/21/2026 **[0.6.5](https://github.com/ModelCloud/PyPcre/releases/tag/v0.6.5)**: Inlined the generation-validated module hot lookup for faster module-level `match`, `search`, `fullmatch`, `findall`, and `finditer`, while preserving legacy-backend, cache, thread-default, and free-threaded fallbacks. 🚀⚡🧵
 * 10/20/2026 **[0.6.4](https://github.com/ModelCloud/PyPcre/releases/tag/v0.6.4)**: Fixed free-threaded races in `Match.lastindex` replay and PCRE2 version initialization, reduced Python dispatch overhead across module-level and compiled-pattern `match`, `search`, `fullmatch`, `findall`, `finditer`, `split`, `sub`, and `subn` hot paths, added generation-validated module caches and exact literal-capture substitution paths, and prevented native Windows MSVC builds from inheriting MinGW `pkg-config` flags. CI now uses interpreter-scoped pip/pytest bootstraps and the matching FreeBSD Python pip package. 🛡️🧵🚀⚡🪟🐧

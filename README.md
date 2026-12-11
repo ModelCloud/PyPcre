@@ -24,6 +24,7 @@ Fast, free-threaded Python bindings for `PCRE2` with a stable `stdlib.re`-compat
 
 
 ## Latest News
+* The **0.9.0 development series** adds C ABI v3 pull iterators and improves matching, resource use, and packaging. [Unreleased 0.9.0 notes](https://github.com/ModelCloud/PyPcre/blob/main/CHANGELOG.md#090)
 * 12/11/2026 **[0.8.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.8.0)**: The C ABI now falls back to interpreted matching when JIT is unavailable, caches host JIT capability and logs one fallback warning, and adds a streaming match callback for native consumers. 🧬⚡
 * 12/10/2026 **[0.7.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.7.0)**: Added a stable C ABI for native consumers and fixed `finditer` byte/index caching on equal offsets. 🧬🔧
 * Older releases are in [CHANGELOG.md](https://github.com/ModelCloud/PyPcre/blob/main/CHANGELOG.md).
@@ -210,6 +211,8 @@ pip install PyPcre
 ```
 
 PyPcre requires CPython 3.10 or later and loads in the main interpreter.
+PyPI currently publishes 0.8.0, which provides C ABI v2. The unreleased
+0.9.0 development series on `main` provides C ABI v3.
 PyPI publishes source distributions. Source builds use the system `libpcre2-8`
 by default when available. The [Release workflow](https://github.com/ModelCloud/PyPcre/actions/workflows/release.yml)
 provides built wheels as workflow artifacts. Its Linux x86_64 and macOS wheels
@@ -512,7 +515,8 @@ the conversion without repeating the flag.
 The C header in `pcre/include/pypcre_abi.h` exposes match iteration without
 holding the GIL. ABI v2 `for_each_match` works on a caller-owned subject that
 stays unchanged until the callback loop returns. The callback runs on the
-calling thread in its current GIL state. ABI v3 adds `iterator_create`,
+calling thread in its current GIL state. ABI v3 in the 0.9.0 development
+series adds `iterator_create`,
 `iterator_next`, and `iterator_free` for pull-based iteration. The iterator
 copies the subject, retains the pattern, and can reuse validation of a valid
 UTF-8 snapshot. A tolerant scan of invalid UTF can require further validation.
