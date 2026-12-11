@@ -13,6 +13,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from functools import lru_cache
 from itertools import islice
 from threading import RLock, local
+from types import MethodType
 from typing import Any, List
 
 import pcre_ext_c as _pcre2
@@ -2041,7 +2042,7 @@ _PARALLEL_EXEC_METHODS = frozenset({"match", "search", "fullmatch", "findall"})
 
 def _subject_length(value: Any) -> int:
     if isinstance(value, str):
-        return len(value)
+        return str.__len__(value)
     if type(value) in (bytes, bytearray):
         return len(value)
     if isinstance(value, memoryview):
@@ -2134,15 +2135,23 @@ def parallel_map(
             _should_use_auto_threads(materials)
         return [bound_method(materials[0], pos=pos, endpos=endpos, options=options)]
 
-    native_text_lookup = (
+    native_lookup = (
         pattern_obj._is_c_pattern
-        # Preserve instrumentation and subclass overrides of the wrapper.
-        and getattr(type(pattern_obj), method_name, None)
-        is _PATTERN_METHODS_FOR_FAST.get(method_name)
-        and all(type(subject) in (str, bytes) for subject in materials)
+        # An inherited class method may be overridden on the instance.
+        and type(bound_method) is MethodType
+        and bound_method.__self__ is pattern_obj
+        and bound_method.__func__ is _PATTERN_METHODS_FOR_FAST.get(method_name)
     )
-    canonical_lookup = native_text_lookup and type(pattern_obj) is Pattern
-    if mode == _THREAD_MODE_ENABLED and canonical_lookup and len(materials) <= 64:
+    native_text_lookup = native_lookup and all(
+        type(subject) in (str, bytes) for subject in materials
+    )
+    canonical_lookup = native_lookup and type(pattern_obj) is Pattern
+    if (
+        mode == _THREAD_MODE_ENABLED
+        and canonical_lookup
+        and native_text_lookup
+        and len(materials) <= 64
+    ):
         # Keep the original small-batch policy and extend it to more rows
         # when the aggregate input is tiny enough that dispatch dominates.
         if sum(map(len, materials)) <= 4096 or (
@@ -2179,7 +2188,8 @@ def parallel_map(
     # the lifecycle lock, so this return value is never used after the lease.
     ensure_thread_pool(max_workers)
 
-    # For default arguments, use the native entry point for exact text/bytes.
+    # The wrapper's literal findall path avoids allocating each equal match.
+    # Other default lookups can go straight to the native entry point.
     fast_method = None
     fast_method_takes_owner = False
     if (
@@ -2189,6 +2199,14 @@ def parallel_map(
         and endpos is None
         and type(options) is int
         and options == 0
+        and (
+            method_name != "findall"
+            or (
+                pattern_obj._literal_findall is None
+                and pattern_obj._literal_findall_multi is None
+                and pattern_obj._literal_split is None
+            )
+        )
     ):
         fast_method = getattr(pattern_obj._pattern, f"_{method_name}_fast", None)
         fast_method_takes_owner = method_name != "findall"

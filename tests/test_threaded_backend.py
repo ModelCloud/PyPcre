@@ -141,6 +141,65 @@ class TestThreadedBackend(unittest.TestCase):
                                  [f"{index:02d}" for index in range(16)])
                 self.assertTrue(all(match.re is pattern for match in matches))
 
+    def test_parallel_map_calls_instance_method_overrides(self):
+        self._skip_if_thread_barred()
+
+        class Instrumented(pcre.Pattern):
+            pass
+
+        pattern = Instrumented(pcre.compile(r"\d+")._pattern)
+        pattern.enable_threads()
+        calls = []
+
+        def custom_search(subject, **kwargs):
+            calls.append(subject)
+            return None
+
+        pattern.search = custom_search
+        subjects = [f"row{index:02d}" for index in range(16)]
+        results = pattern.parallel_map(subjects, max_workers=2)
+
+        self.assertEqual(results, [None] * len(subjects))
+        self.assertCountEqual(calls, subjects)
+
+    def test_parallel_map_sizes_text_subclasses_without_calling_overrides(self):
+        class Text(str):
+            def __len__(self):
+                raise AssertionError("application length hook")
+
+        rows = [Text("row00"), Text("row01")]
+        pattern = pcre.compile(r"\d+")
+        self.assertEqual(pattern.thread_mode, "auto")
+        self.assertEqual([pattern.search(row).group() for row in rows], ["00", "01"])
+        self.assertEqual([m.group() for m in pattern.parallel_map(rows)], ["00", "01"])
+
+    def test_parallel_map_one_worker_keeps_buffer_lookups_inline(self):
+        self._skip_if_thread_barred()
+        pattern = pcre.compile(rb"\d+", Flag.THREADS)
+        subjects = [memoryview(f"row{index:02d}".encode()) for index in range(16)]
+        expected = [pattern.search(subject).group() for subject in subjects]
+        with mock.patch("pcre.pcre.ensure_thread_pool") as ensure_pool:
+            matches = pattern.parallel_map(subjects, max_workers=1)
+        ensure_pool.assert_not_called()
+        self.assertEqual([match.group() for match in matches], expected)
+
+
+    def test_parallel_findall_uses_literal_specializations(self):
+        self._skip_if_thread_barred()
+        subjects = ["token-id," * 1000 + str(index) for index in range(12)]
+        for source in ("token", "(token)", "(token)(-)(id)"):
+            with self.subTest(source=source):
+                pattern = pcre.compile(source, Flag.THREADS)
+                expected = [pattern.findall(subject) for subject in subjects]
+                with mock.patch(
+                    "pcre.pcre.ensure_thread_pool", wraps=thread_utils.ensure_thread_pool
+                ) as ensure_pool:
+                    results = pattern.parallel_map(subjects, method="findall", max_workers=2)
+                ensure_pool.assert_called_once()
+                self.assertEqual(results, expected)
+                for row in results:
+                    self.assertEqual(len({id(value) for value in row}), 1)
+
     def test_pattern_parallel_map(self):
         pattern = pcre.compile(r"\d+", Flag.THREADS)
         subjects = ["1", "22", "nope", "4444", "5", "66", "nope", "7777", "8"]

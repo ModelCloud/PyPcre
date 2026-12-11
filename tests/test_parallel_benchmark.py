@@ -44,3 +44,34 @@ def test_parallel_benchmark_reports_actual_dispatch(subjects):
         capacity = threads._max_threads()
         assert f"dispatch=pool pool_capacity={capacity} " in run.stdout
         assert "tasks=" in run.stdout
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"PYPCRE_PARALLEL_SIZE": "1"}, "too short for unique markers"),
+        ({"PYPCRE_PARALLEL_RUNS": "0"}, "PYPCRE_PARALLEL_RUNS must be a positive integer"),
+    ],
+)
+def test_parallel_benchmark_rejects_invalid_measurement_settings(overrides, message):
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.update(
+        PYPCRE_PARALLEL_WORKERS="2",
+        PYPCRE_PARALLEL_SUBJECTS="16",
+        PYPCRE_PARALLEL_SIZE="5000",
+        PYPCRE_PARALLEL_RUNS="1",
+    )
+    env.update(overrides)
+    run = subprocess.run(
+        [sys.executable, str(root / "benchmarks" / "parallel_map_hotpath.py"), "--jit", "off"],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=20,
+    )
+    assert run.returncode == 2
+    assert message in run.stderr
+    assert not run.stdout
