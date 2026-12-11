@@ -94,3 +94,50 @@ def test_inflight_compile_does_not_publish_hot_entry_for_new_thread_policy(monke
             assert future.result(timeout=5) == ("disabled", "auto")
     finally:
         pcre.configure_threads(enabled=original_policy)
+
+
+@pytest.mark.parametrize("entry_point", ["module", "pattern"])
+def test_disabled_parallel_map_leaves_subject_iterator_untouched(entry_point):
+    pattern = pcre.compile("a", pcre.Flag.NO_THREADS)
+    calls = []
+
+    def subjects():
+        calls.append("consumed")
+        yield "a"
+
+    with pytest.raises(RuntimeError, match="not enabled"):
+        if entry_point == "module":
+            pcre.parallel_map(pattern, subjects())
+        else:
+            pattern.parallel_map(subjects())
+    assert calls == []
+
+
+@pytest.mark.parametrize("value", [1.2, float("inf"), "2"])
+def test_parallel_worker_count_rejects_non_integer_values(value):
+    pattern = pcre.compile("a", pcre.Flag.THREADS)
+    with pytest.raises(TypeError, match="max_workers"):
+        pcre.parallel_map(pattern, ["a"], max_workers=value)
+
+
+@pytest.mark.skipif(not threads.threading_supported(), reason="requires a thread pool")
+def test_default_and_override_executors_are_reused(monkeypatch):
+    original = threads.get_thread_pool_size()
+    configured = pcre.configure_thread_pool(max_workers=2, preload=True)
+    try:
+        if configured < 2:
+            pytest.skip("requires at least two available pool workers")
+        constructed = []
+        make_executor = threads.ThreadPoolExecutor
+
+        def record_executor(*args, **kwargs):
+            constructed.append(kwargs["max_workers"])
+            return make_executor(*args, **kwargs)
+
+        monkeypatch.setattr(threads, "ThreadPoolExecutor", record_executor)
+        pattern = pcre.compile("a", pcre.Flag.THREADS)
+        for override in (None, 1, None, 1, None):
+            assert len(pattern.parallel_map(["a"] * 9, max_workers=override)) == 9
+        assert constructed == [1]
+    finally:
+        pcre.configure_thread_pool(max_workers=original)

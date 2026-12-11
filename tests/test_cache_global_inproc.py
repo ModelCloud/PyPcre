@@ -214,3 +214,41 @@ def test_global_clear_does_not_allow_inflight_compile_to_repopulate(
     assert not worker.is_alive()
     assert result == ["inflight"]
     assert fresh_state.pattern_cache == {}
+
+
+def test_new_epoch_never_exposes_previous_global_limit(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pcre
+    from pcre import pcre as core
+
+    monkeypatch.setattr(cache_mod, "_GLOBAL_STATE", cache_mod._GlobalCacheState())
+    monkeypatch.setattr(cache_mod, "_CACHE_STRATEGY", cache_mod._CacheStrategy.GLOBAL)
+    pcre.set_cache_limit(4)
+    published = threading.Event()
+    finish = threading.Event()
+    bump = cache_mod._bump_cache_epoch
+
+    def paused_bump():
+        epoch = bump()
+        published.set()
+        assert finish.wait(5)
+        return epoch
+
+    def reader():
+        try:
+            assert published.wait(5)
+            core._synchronize_local_caches()
+        finally:
+            finish.set()
+        writer.result(timeout=5)
+        first = pcre.compile("epoch-policy")
+        second = pcre.compile("epoch-policy")
+        return core._DEFAULT_COMPILE_LOCAL.effective_limit, first is second
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cache_mod, "_bump_cache_epoch", paused_bump)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            writer = executor.submit(pcre.set_cache_limit, 0)
+            assert executor.submit(reader).result(timeout=5) == (0, False)
+    cache_mod._bump_cache_epoch()

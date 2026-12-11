@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import atexit
+import operator
 import os
 import subprocess
 import sys
@@ -24,6 +25,7 @@ _THREAD_POOL_LOCK = threading.RLock()
 _THREAD_CONTROL_LOCK = threading.RLock()
 _THREAD_POOL: ThreadPoolExecutor | None = None
 _THREAD_POOL_WORKERS: int | None = None
+_THREAD_OVERRIDE_POOL: tuple[int, ThreadPoolExecutor] | None = None
 _PERFORMANCE_CPU_TOTAL: int | None = None
 _THREAD_CONTROL_CALLBACKS: WeakSet[Callable[[], None]] = WeakSet()
 
@@ -89,8 +91,8 @@ def validate_worker_count(value: int | None) -> int | None:
     if value is None:
         return None
     try:
-        resolved = int(value)
-    except (TypeError, ValueError) as exc:
+        resolved = operator.index(value)
+    except TypeError as exc:
         raise TypeError("max_workers must be an int or None") from exc
     if resolved <= 0:
         raise ValueError("max_workers must be >= 1")
@@ -108,12 +110,22 @@ def _determine_worker_count(value: int | None) -> int:
 
 
 def _pool_for_target_locked(
-    target: int,
+    target: int, default_workers: int,
 ) -> tuple[ThreadPoolExecutor, ThreadPoolExecutor | None]:
     """Return a pool for *target* while holding ``_THREAD_POOL_LOCK``."""
 
     global _THREAD_POOL
     global _THREAD_POOL_WORKERS
+    global _THREAD_OVERRIDE_POOL
+
+    if target != default_workers:
+        current = _THREAD_OVERRIDE_POOL
+        if current is not None and current[0] == target:
+            return current[1], None
+        override = ThreadPoolExecutor(max_workers=target, thread_name_prefix=_POOL_NAME)
+        _THREAD_OVERRIDE_POOL = (target, override)
+        return override, current[1] if current is not None else None
+
     if _THREAD_POOL is not None and _THREAD_POOL_WORKERS == target:
         return _THREAD_POOL, None
 
@@ -134,10 +146,9 @@ def ensure_thread_pool(max_workers: int | None = None) -> ThreadPoolExecutor:
     # thread touching the pool behind a fork/exec.
     _performance_cpu_total()
     with _THREAD_POOL_LOCK:
-        target = _determine_worker_count(
-            max_workers if max_workers is not None else _THREAD_POOL_CONFIG
-        )
-        pool, old_pool = _pool_for_target_locked(target)
+        default_workers = _determine_worker_count(_THREAD_POOL_CONFIG)
+        target = default_workers if max_workers is None else _determine_worker_count(max_workers)
+        pool, old_pool = _pool_for_target_locked(target, default_workers)
 
     # Do not wait for old workers while holding the state lock.  In particular,
     # this avoids making executor shutdown depend on callbacks that inspect the
@@ -164,10 +175,9 @@ def _thread_pool_submission(
     _performance_cpu_total()  # probe outside the lock (see ensure_thread_pool)
     try:
         with _THREAD_POOL_LOCK:
-            target = _determine_worker_count(
-                max_workers if max_workers is not None else _THREAD_POOL_CONFIG
-            )
-            pool, old_pool = _pool_for_target_locked(target)
+            default_workers = _determine_worker_count(_THREAD_POOL_CONFIG)
+            target = default_workers if max_workers is None else _determine_worker_count(max_workers)
+            pool, old_pool = _pool_for_target_locked(target, default_workers)
             yield pool, target
     finally:
         if old_pool is not None:
@@ -184,6 +194,17 @@ def submit_thread_pool_tasks(
     return futures, workers
 
 
+def _detach_pools_locked() -> tuple[ThreadPoolExecutor, ...]:
+    global _THREAD_POOL, _THREAD_POOL_WORKERS, _THREAD_OVERRIDE_POOL
+
+    override = _THREAD_OVERRIDE_POOL[1] if _THREAD_OVERRIDE_POOL is not None else None
+    pools = tuple(pool for pool in (_THREAD_POOL, override) if pool is not None)
+    _THREAD_POOL = None
+    _THREAD_POOL_WORKERS = None
+    _THREAD_OVERRIDE_POOL = None
+    return pools
+
+
 def configure_thread_pool(
     *, max_workers: int | None = None, preload: bool = False
 ) -> int:
@@ -192,23 +213,19 @@ def configure_thread_pool(
     Returns the effective worker count after applying the update.
     """
 
-    global _THREAD_POOL
-    global _THREAD_POOL_WORKERS
     global _THREAD_POOL_CONFIG
 
     workers = _determine_worker_count(max_workers)
 
     with _THREAD_POOL_LOCK:
-        _THREAD_POOL_WORKERS = None
         _THREAD_POOL_CONFIG = workers
-        pool = _THREAD_POOL
-        _THREAD_POOL = None
+        pools = _detach_pools_locked()
 
-    if pool is not None:
+    for pool in pools:
         pool.shutdown(wait=True)
 
     if preload:
-        ensure_thread_pool(workers)
+        ensure_thread_pool()
 
     return workers
 
@@ -216,13 +233,10 @@ def configure_thread_pool(
 def shutdown_thread_pool(*, wait: bool = True) -> None:
     """Dispose of the shared thread pool if it has been created."""
 
-    global _THREAD_POOL
-
     with _THREAD_POOL_LOCK:
-        pool = _THREAD_POOL
-        _THREAD_POOL = None
+        pools = _detach_pools_locked()
 
-    if pool is not None:
+    for pool in pools:
         pool.shutdown(wait=wait)
 
 
@@ -242,11 +256,10 @@ def get_thread_pool_size() -> int:
 
 
 def _reset_pool_after_fork() -> None:
-    global _THREAD_POOL_LOCK, _THREAD_CONTROL_LOCK, _THREAD_POOL, _THREAD_POOL_WORKERS
+    global _THREAD_POOL_LOCK, _THREAD_CONTROL_LOCK
     _THREAD_POOL_LOCK = threading.RLock()
     _THREAD_CONTROL_LOCK = threading.RLock()
-    _THREAD_POOL = None
-    _THREAD_POOL_WORKERS = None
+    _detach_pools_locked()
 
 
 if hasattr(os, "register_at_fork"):
