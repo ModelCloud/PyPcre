@@ -54,13 +54,16 @@ jobs:
       - name: Install requirements
         run: |
           pip install uv
-          uv pip install build twine -U --system
+          uv pip install build packaging twine -U --system
 
       - name: Build package
         run: |
           python -m build --sdist
 
       - name: Test install
+        env:
+          PYPCRE_RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PYPCRE_GITHUB_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           twine check dist/*
           uv pip install dist/* --system
@@ -73,7 +76,7 @@ jobs:
           path: dist/*.tar.gz
 
       - name: Upload sdist to pypi
-        if: (github.event_name == 'release' || github.event.inputs.upload_pypi == 'true') && !cancelled()
+        if: github.event_name == 'release' || github.event.inputs.upload_pypi == 'true'
         env:
           TWINE_USERNAME: "__token__"
           TWINE_PASSWORD: ${{ secrets.PYPI_KEY }}
