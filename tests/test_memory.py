@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import gc
+import os
+import subprocess
+import sys
+import textwrap
 import tracemalloc
 import weakref
 
@@ -210,3 +214,41 @@ def test_pattern_source_ownership_cycle_is_collectable() -> None:
     del pattern, subject
     raw.clear_pattern_cache()
     _assert_collected(ref)
+
+
+@pytest.mark.parametrize("scope", ["thread-local", "global"])
+def test_match_data_cache_releases_large_interpreter_frames(scope: str) -> None:
+    script = textwrap.dedent(r"""
+        import pcre
+        import pcre_ext_c as raw
+
+        raw.set_match_data_cache_size(1)
+        raw.clear_match_data_cache()
+        expression = pcre.compile(rb"(*NO_JIT)(?:[a-z],?)*END")
+        long_subject = b"a," * 50_000 + b"END"
+        match = expression.search(long_subject)
+        assert match.span() == (0, len(long_subject))
+        assert raw.get_match_data_cache_count() == 0
+
+        iterator = expression.finditer(long_subject)
+        assert next(iterator).span() == (0, len(long_subject))
+        assert next(iterator, None) is None
+        del iterator
+        assert raw.get_match_data_cache_count() == 0
+
+        assert expression.search(b"a,END").span() == (0, 5)
+        assert raw.get_match_data_cache_count() == 1
+    """)
+    env = os.environ.copy()
+    env.pop("PYPCRE_CACHE_PATTERN_GLOBAL", None)
+    if scope == "global":
+        env["PYPCRE_CACHE_PATTERN_GLOBAL"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

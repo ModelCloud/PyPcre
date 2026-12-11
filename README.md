@@ -378,6 +378,8 @@ the conversion without repeating the flag.
   thread scope in the default thread-local strategy; a clear invalidates live
   workers' high-level helper caches on their next cache-backed call. Backend
   scratch buffers remain thread-scoped and are released when that thread exits.
+  The matching cache discards native match data larger than 1 MiB, including
+  interpreter frames. Exhausted finditer objects release their match state.
   Oversized patterns and templates are not retained.
 - 🛑 `pcre.configure_match_limits(match_limit=..., depth_limit=..., heap_limit=...)`
   sets the process-wide defaults for Python matching. `match_limit` applies

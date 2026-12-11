@@ -5,7 +5,12 @@
 
 #include "pcre2_module.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+#if defined(_MSC_VER)
+#include <windows.h>
+#endif
 
 /*
  * Default JIT stack geometry.  The stack grows on demand up to the maximum,
@@ -16,6 +21,88 @@
  */
 #define PYPCRE_DEFAULT_JIT_START_STACK_SIZE (32 * 1024)
 #define PYPCRE_DEFAULT_JIT_MAX_STACK_SIZE   (8 * 1024 * 1024)
+
+#define PYPCRE_MAX_CACHED_MATCH_BYTES (1u << 20)
+
+typedef struct {
+    size_t bytes;
+    size_t references;
+} MatchMemory;
+
+typedef union {
+#if defined(_MSC_VER)
+    unsigned char alignment[MEMORY_ALLOCATION_ALIGNMENT];
+#else
+    max_align_t alignment;
+#endif
+    struct {
+        MatchMemory *owner;
+        size_t bytes;
+    } block;
+} MatchAllocation;
+
+static void
+match_memory_release(MatchMemory *memory)
+{
+    if (--memory->references == 0) {
+        free(memory);
+    }
+}
+
+static void *
+match_memory_alloc(PCRE2_SIZE size, void *context)
+{
+    MatchMemory *memory = context;
+    MatchAllocation *allocation;
+    if (size > SIZE_MAX - sizeof(*allocation) ||
+        sizeof(*allocation) + size > SIZE_MAX - memory->bytes) {
+        return NULL;
+    }
+    size_t bytes = sizeof(*allocation) + size;
+    allocation = malloc(bytes);
+    if (allocation == NULL) {
+        return NULL;
+    }
+    allocation->block.owner = memory;
+    allocation->block.bytes = bytes;
+    memory->bytes += bytes;
+    memory->references++;
+    return allocation + 1;
+}
+
+static void
+match_memory_free(void *ptr, void *context)
+{
+    if (ptr != NULL) {
+        MatchMemory *memory = context;
+        MatchAllocation *allocation = (MatchAllocation *)ptr - 1;
+        memory->bytes -= allocation->block.bytes;
+        free(allocation);
+        match_memory_release(memory);
+    }
+}
+
+static pcre2_match_data *
+cache_match_data_create(PatternObject *pattern, uint32_t pairs)
+{
+    MatchMemory *memory = calloc(1, sizeof(*memory));
+    if (memory == NULL) {
+        return NULL;
+    }
+    memory->references = 1;
+    pcre2_general_context *context =
+        pcre2_general_context_create(match_memory_alloc, match_memory_free, memory);
+    pcre2_match_data *match_data = NULL;
+    if (context != NULL) {
+        match_data = pcre2_match_data_create(pairs, context);
+        if (match_data == NULL) {
+            match_data = pcre2_match_data_create_from_pattern(pattern->code, context);
+        }
+        pcre2_general_context_free(context);
+    }
+    match_memory_release(memory);
+    return match_data;
+}
 
 typedef struct ThreadCacheState {
     pcre2_match_data *match_cached;
@@ -385,12 +472,7 @@ thread_match_data_cache_acquire(PatternObject *self)
         state->match_ovec_count = 0;
     }
 
-    pcre2_match_data *match_data = pcre2_match_data_create(required_pairs, NULL);
-    if (match_data != NULL) {
-        return match_data;
-    }
-
-    return pcre2_match_data_create_from_pattern(self->code, NULL);
+    return cache_match_data_create(self, required_pairs);
 }
 
 static void
@@ -428,21 +510,12 @@ global_match_data_cache_acquire(PatternObject *self)
                 return cached;
             }
             pcre2_match_data_free(cached);
-            pcre2_match_data *replacement = pcre2_match_data_create(required_pairs, NULL);
-            if (replacement != NULL) {
-                return replacement;
-            }
-            return pcre2_match_data_create_from_pattern(self->code, NULL);
+            return cache_match_data_create(self, required_pairs);
         }
     }
     global_cache_lock_release();
 
-    pcre2_match_data *match_data = pcre2_match_data_create(required_pairs, NULL);
-    if (match_data != NULL) {
-        return match_data;
-    }
-
-    return pcre2_match_data_create_from_pattern(self->code, NULL);
+    return cache_match_data_create(self, required_pairs);
 }
 
 static void
@@ -616,6 +689,15 @@ void
 match_data_cache_release(pcre2_match_data *match_data)
 {
     if (match_data == NULL) {
+        return;
+    }
+
+    /* Match data allocated by this cache also owns PCRE2's heap frames.
+     * Tracking allocations works with older backends that lack the heap-size
+     * query. The published cache slot owns the entire allocation graph. */
+    const MatchAllocation *allocation = (const MatchAllocation *)match_data - 1;
+    if (allocation->block.owner->bytes > PYPCRE_MAX_CACHED_MATCH_BYTES) {
+        pcre2_match_data_free(match_data);
         return;
     }
 
