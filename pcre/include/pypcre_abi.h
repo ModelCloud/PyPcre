@@ -22,7 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PYPCRE_ABI_VERSION 1
+#define PYPCRE_ABI_VERSION 2
 #define PYPCRE_ABI_CAPSULE "pypcre._abi"
 
 /* Compile options understood by pypcre_compile. */
@@ -34,6 +34,12 @@ extern "C" {
 #endif
 
 typedef struct pypcre_pattern pypcre_pattern;
+
+/*
+ * Called once per non-empty match.  Return non-zero to stop iteration.
+ * The callback runs without the GIL.
+ */
+typedef int (*pypcre_match_callback)(void *context, size_t start, size_t end);
 
 typedef struct {
     int version;
@@ -58,6 +64,16 @@ typedef struct {
                       size_t *end);
 
     uint32_t (*capture_count)(const pypcre_pattern *pattern);
+
+    /*
+     * Iterate every non-empty match in one call.  This avoids a function
+     * call through the ABI for every match; the callback is a direct C call.
+     *
+     * Returns 0 on success, -1 on a PCRE2 error.
+     */
+    int (*for_each_match)(pypcre_pattern *pattern, const uint8_t *subject,
+                          size_t length, pypcre_match_callback callback,
+                          void *context);
 } PyPcreApi;
 
 #ifdef __cplusplus

@@ -320,7 +320,7 @@ EXTENSION = Extension(
 
 setup(
     name="PyPcre",
-    version="0.7.0",
+    version="0.8.0",
     packages=["pcre"],
     package_data={"pcre": ["include/pypcre_abi.h"]},
     ext_modules=[EXTENSION],

@@ -41,6 +41,19 @@ class _Api(ctypes.Structure):
             ),
         ),
         ("capture_count", ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)),
+        (
+            "for_each_match",
+            ctypes.CFUNCTYPE(
+                ctypes.c_int,
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_size_t,
+                ctypes.CFUNCTYPE(
+                    ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t
+                ),
+                ctypes.c_void_p,
+            ),
+        ),
     ]
 
 
@@ -60,7 +73,7 @@ def test_abi_capsule_is_present():
 @pytest.mark.parametrize("source", [rb"\p{L}+", rb"(*NO_JIT)\p{L}+"])
 def test_abi_compiles_and_matches(source):
     api = _api()
-    assert api.version == 1
+    assert api.version == 2
     error = ctypes.create_string_buffer(256)
     pattern = api.compile(source, len(source), 0, error, 256)
     assert pattern, error.value
@@ -95,6 +108,26 @@ def test_abi_compiles_and_matches(source):
             ctypes.byref(start),
             ctypes.byref(end),
         ) == 0
+    finally:
+        api.free(pattern)
+
+
+def test_abi_streams_every_match():
+    api = _api()
+    error = ctypes.create_string_buffer(256)
+    pattern = api.compile(b"\\p{L}+", len(b"\\p{L}+"), 0, error, 256)
+    assert pattern, error.value
+    seen = []
+
+    def visit(_context, start, end):
+        seen.append((start, end))
+        return 0
+
+    callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)(visit)
+    try:
+        subject = b"hello world"
+        assert api.for_each_match(pattern, subject, len(subject), callback, None) == 0
+        assert seen == [(0, 5), (6, 11)]
     finally:
         api.free(pattern)
 
