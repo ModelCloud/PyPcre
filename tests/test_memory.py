@@ -346,3 +346,17 @@ def test_utf_bytes_search_validates_ascii_without_allocating_a_decoded_subject()
     assert match.group() == b"HEAD"
     assert peak < len(payload) // 2
     assert pattern.search("HEAD café 世".encode()).group() == b"HEAD"
+
+
+def test_map_size_estimate_does_not_allocate_one_length_per_row():
+    from pcre.pcre import _parallel_chunk_ranges
+
+    subjects = [b"a" * 512] * 120_000
+    ranges, peak = _measure_traced_peak(
+        lambda: _parallel_chunk_ranges(
+            subjects, 8, balance_by_length=True, exact_text=True, pos=0, endpos=None
+        )
+    )
+
+    assert ranges == [(start, start + 15_000) for start in range(0, len(subjects), 15_000)]
+    assert peak < 256 * 1024

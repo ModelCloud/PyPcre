@@ -252,6 +252,49 @@ class TestThreadedBackend(unittest.TestCase):
         self.assertLessEqual(len(work_per_task), 8)
         self.assertLessEqual(max(work_per_task), 2)
 
+    def test_parallel_map_balances_bounded_and_buffered_searches(self):
+        self._skip_if_thread_barred()
+        pattern = pcre.compile(rb"[0-9]+", Flag.THREADS | Flag.NO_JIT)
+
+        class BytesWithoutLength(bytes):
+            def __len__(self):
+                raise AssertionError("scheduling called an overridden length")
+
+        cases = (
+            (8, memoryview, {}, 2),
+            (8, bytearray, {}, 2),
+            (8, BytesWithoutLength, {}, 2),
+            (8, bytes, {"pos": 1, "endpos": 30_000}, 2),
+            (31, bytes, {}, 4),
+        )
+        for long_count, subject_type, bounds, max_long_rows in cases:
+            with self.subTest(long_count=long_count, subject_type=subject_type, bounds=bounds):
+                subjects = [
+                    b"a " * (12_000 if index < long_count else 2) + str(index).encode()
+                    for index in range(64)
+                ]
+                subjects[long_count] = subject_type(subjects[long_count])
+                long_rows_per_task = []
+
+                def record_tasks(tasks, *, max_workers):
+                    futures = []
+                    for task in tasks:
+                        results = task()
+                        long_rows_per_task.append(
+                            sum(int(match.group()) < long_count for match in results)
+                        )
+                        future = Future()
+                        future.set_result(results)
+                        futures.append(future)
+                    return futures, max_workers
+
+                with mock.patch("pcre.pcre.submit_thread_pool_tasks", record_tasks):
+                    matches = pattern.parallel_map(subjects, max_workers=4, **bounds)
+                self.assertEqual([int(match.group()) for match in matches], list(range(64)))
+                self.assertIs(matches[long_count].string, subjects[long_count])
+                self.assertLessEqual(len(long_rows_per_task), 8)
+                self.assertLessEqual(max(long_rows_per_task), max_long_rows)
+
     def test_pattern_parallel_map(self):
         pattern = pcre.compile(r"\d+", Flag.THREADS)
         subjects = ["1", "22", "nope", "4444", "5", "66", "nope", "7777", "8"]

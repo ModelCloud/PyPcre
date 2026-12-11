@@ -2199,29 +2199,77 @@ def _small_map_is_inline(subjects: list[Any], *, exact_text: bool) -> bool:
         return False
 
 
+def _known_map_subject_length(subject: Any) -> int:
+    subject_type = type(subject)
+    if subject_type is memoryview:
+        return subject.nbytes
+    if issubclass(subject_type, str):
+        return str.__len__(subject)
+    if issubclass(subject_type, bytes):
+        return bytes.__len__(subject)
+    if issubclass(subject_type, bytearray):
+        return bytearray.__len__(subject)
+    # Do not invoke arbitrary exporters or overridden lengths for scheduling.
+    raise TypeError("subject size cannot be estimated without exporting its buffer")
+
+
 def _parallel_chunk_ranges(
-    materials: list[Any], task_count: int, *, balance_by_length: bool
+    materials: list[Any],
+    task_count: int,
+    *,
+    balance_by_length: bool,
+    exact_text: bool,
+    pos: int,
+    endpos: int | None,
 ) -> list[tuple[int, int]]:
     count = len(materials)
     chunk_size = (count + task_count - 1) // task_count
-    if balance_by_length and chunk_size > 1:
-        lengths = list(map(len, materials))
-        longest = max(lengths)
-        total = sum(lengths)
-        if longest >= 16384 and longest * count > 2 * total:
-            # Keep related rows contiguous while distributing long scans
-            # across the same bounded number of tasks.
-            target = max(longest, (total + task_count - 1) // task_count)
-            ranges = []
-            start = used = 0
-            for index, length in enumerate(lengths):
-                if used + length > target and len(ranges) < task_count - 1:
-                    ranges.append((start, index))
-                    start = index
-                    used = 0
-                used += length
-            ranges.append((start, count))
-            return ranges
+    minimum_weighted_length = 16_384
+    start_pos = max(0, pos) if balance_by_length else 0
+    if (
+        balance_by_length
+        and chunk_size > 1
+        and (endpos is None or endpos - start_pos >= minimum_weighted_length)
+    ):
+        length = len if exact_text else _known_map_subject_length
+
+        def bounded_length(subject: Any) -> int:
+            stop = length(subject)
+            if endpos is not None:
+                stop = min(stop, endpos)
+            return max(0, stop - start_pos)
+
+        try:
+            longest = max(map(length, materials))
+            if endpos is not None:
+                longest = min(longest, endpos)
+            longest -= start_pos
+            if longest >= minimum_weighted_length:
+                measure = bounded_length if start_pos or endpos is not None else length
+                total = sum(map(measure, materials))
+                if longest * count > 2 * total:
+                    # Round each cumulative work target to the nearest row
+                    # boundary so partition rounding does not build up at the end.
+                    target = max(longest, (total + task_count - 1) // task_count)
+                    ranges = []
+                    start = used = 0
+                    next_cut = target
+                    for index, size in enumerate(map(measure, materials)):
+                        previous = used
+                        used += size
+                        if used >= next_cut and len(ranges) < task_count - 1:
+                            stop = index + 1
+                            if index > start and used - next_cut > next_cut - previous:
+                                stop = index
+                            if stop < count:
+                                ranges.append((start, stop))
+                                start = stop
+                                next_cut += target
+                    ranges.append((start, count))
+                    return ranges
+        except (TypeError, ValueError):
+            # Unknown exporters and released memoryviews take the usual path.
+            pass
     return [
         (start, min(start + chunk_size, count))
         for start in range(0, count, chunk_size)
@@ -2371,8 +2419,11 @@ def parallel_map(
         materials,
         task_count,
         balance_by_length=(
-            native_text_lookup and type(pos) is int and pos == 0 and endpos is None
+            native_lookup and type(pos) is int and (endpos is None or type(endpos) is int)
         ),
+        exact_text=native_text_lookup,
+        pos=pos,
+        endpos=endpos,
     )
 
     def _run_chunk(start: int, stop: int) -> list[Any]:

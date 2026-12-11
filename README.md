@@ -483,7 +483,8 @@ the conversion without repeating the flag.
   Tiny explicitly threaded batches of built-in strings, bytes, bytearrays, and
   memoryviews also run inline. The size estimate uses bytes for binary buffers.
   Workers use the same literal `findall` specializations as single calls and
-  distribute heavily mixed document sizes across the batch's tasks.
+  distribute heavily mixed document sizes across the batch's tasks, including
+  supported buffers and calls with explicit integer bounds.
   Forked children create their own executor on first use.
 
 ## Native ABI iteration
