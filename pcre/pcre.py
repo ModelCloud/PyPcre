@@ -2122,21 +2122,24 @@ def parallel_map(
             _should_use_auto_threads(materials)
         return [bound_method(materials[0], pos=pos, endpos=endpos, options=options)]
 
-    # Explicit threading enables safe fan-out, but tiny canonical C jobs are
-    # dominated by queue/executor overhead. Keep auto-threshold semantics
-    # untouched and process at most eight short built-in subjects inline.
-    if (
-        mode == _THREAD_MODE_ENABLED
-        and pattern_obj._is_c_pattern
-        and type(pattern_obj) is Pattern
-        and 1 < len(materials) <= 8
+    native_text_lookup = (
+        pattern_obj._is_c_pattern
+        # Preserve instrumentation and subclass overrides of the wrapper.
+        and getattr(type(pattern_obj), method_name, None)
+        is _PATTERN_METHODS_FOR_FAST.get(method_name)
         and all(type(subject) in (str, bytes) for subject in materials)
-        and max(len(subject) for subject in materials) <= 4096
-    ):
-        return [
-            bound_method(subject, pos=pos, endpos=endpos, options=options)
-            for subject in materials
-        ]
+    )
+    canonical_lookup = native_text_lookup and type(pattern_obj) is Pattern
+    if mode == _THREAD_MODE_ENABLED and canonical_lookup and len(materials) <= 64:
+        # Keep the original small-batch policy and extend it to more rows
+        # when the aggregate input is tiny enough that dispatch dominates.
+        if sum(map(len, materials)) <= 4096 or (
+            len(materials) <= 8 and max(map(len, materials)) <= 4096
+        ):
+            return [
+                bound_method(subject, pos=pos, endpos=endpos, options=options)
+                for subject in materials
+            ]
 
     if mode == _THREAD_MODE_AUTO and not _should_use_auto_threads(materials):
         return [
@@ -2150,31 +2153,30 @@ def parallel_map(
             for subject in materials
         ]
 
+    worker_count = (
+        get_thread_pool_size() if max_workers is None else _determine_worker_count(max_workers)
+    )
+    if worker_count == 1 and canonical_lookup:
+        return [
+            bound_method(subject, pos=pos, endpos=endpos, options=options)
+            for subject in materials
+        ]
+
     # Preserve eager pool creation and the established instrumentation seam;
     # the submission helper below still revalidates the live pool while holding
     # the lifecycle lock, so this return value is never used after the lease.
     ensure_thread_pool(max_workers)
 
-    # For the common default lookup shape, the C backend can execute directly
-    # without rebuilding the Python wrapper's keyword arguments for every
-    # subject.  Restrict this to exact text/bytes values: the wrapper's normal
-    # path preserves buffer and subclass coercion semantics that the private
-    # vectorcall entry point intentionally does not duplicate.
+    # For default arguments, use the native entry point for exact text/bytes.
     fast_method = None
     fast_method_takes_owner = False
     if (
-        pattern_obj._is_c_pattern
-        and method_name in {"match", "search", "fullmatch", "findall"}
-        # Preserve instrumentation/subclass overrides of the public wrapper.
-        # The private C entry points are valid only when dispatch is canonical.
-        and getattr(type(pattern_obj), method_name, None)
-        is _PATTERN_METHODS_FOR_FAST.get(method_name)
+        native_text_lookup
         and type(pos) is int
         and pos == 0
         and endpos is None
         and type(options) is int
         and options == 0
-        and all(type(subject) in (str, bytes) for subject in materials)
     ):
         fast_method = getattr(pattern_obj._pattern, f"_{method_name}_fast", None)
         fast_method_takes_owner = method_name != "findall"
@@ -2188,9 +2190,6 @@ def parallel_map(
     # Pool acquisition and all submissions are one lock-scoped operation.  A
     # concurrent configure_thread_pool() may replace the pool only after this
     # batch has been accepted by the executor.
-    worker_count = (
-        get_thread_pool_size() if max_workers is None else _determine_worker_count(max_workers)
-    )
     task_count = min(len(materials), worker_count * 2)
     chunk_size = (len(materials) + task_count - 1) // task_count
 

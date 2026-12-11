@@ -45,9 +45,9 @@ import multiprocessing
 import pcre
 
 def run():
-    assert len(pcre.parallel_map(pattern, ["a"] * 32)) == 32
+    assert len(pcre.parallel_map(pattern, ["a" * 5000] * 32)) == 32
 
-pcre.configure_thread_pool(max_workers=1)
+pcre.configure_thread_pool(max_workers=2)
 pattern = pcre.compile("a", pcre.Flag.THREADS)
 run()
 process = multiprocessing.get_context("fork").Process(target=run)
@@ -123,10 +123,10 @@ def test_parallel_worker_count_rejects_non_integer_values(value):
 @pytest.mark.skipif(not threads.threading_supported(), reason="requires a thread pool")
 def test_default_and_override_executors_are_reused(monkeypatch):
     original = threads.get_thread_pool_size()
-    configured = pcre.configure_thread_pool(max_workers=2, preload=True)
+    configured = pcre.configure_thread_pool(max_workers=3, preload=True)
     try:
-        if configured < 2:
-            pytest.skip("requires at least two available pool workers")
+        if configured < 3:
+            pytest.skip("requires at least three available pool workers")
         constructed = []
         make_executor = threads.ThreadPoolExecutor
 
@@ -136,9 +136,9 @@ def test_default_and_override_executors_are_reused(monkeypatch):
 
         monkeypatch.setattr(threads, "ThreadPoolExecutor", record_executor)
         pattern = pcre.compile("a", pcre.Flag.THREADS)
-        for override in (None, 1, None, 1, None):
-            assert len(pattern.parallel_map(["a"] * 9, max_workers=override)) == 9
-        assert constructed == [1]
+        for override in (None, 2, None, 2, None):
+            assert len(pattern.parallel_map(["a" * 5000] * 9, max_workers=override)) == 9
+        assert constructed == [2]
     finally:
         pcre.configure_thread_pool(max_workers=original)
 

@@ -118,6 +118,29 @@ class TestThreadedBackend(unittest.TestCase):
         # Five inputs on two workers are split into three ordered batches.
         self.assertEqual(submit.call_count, 3)
 
+    def test_parallel_map_dispatches_tiny_and_single_worker_maps_inline(self):
+        self._skip_if_thread_barred()
+        pattern = pcre.compile(r"\d+", Flag.THREADS)
+        cases = (
+            ([f"row{index:02d}" for index in range(16)], 4),
+            ([f"row{index:02d}" + " " * 8000 for index in range(16)], 1),
+        )
+        for subjects, workers in cases:
+            with self.subTest(workers=workers):
+                with mock.patch("pcre.pcre.ensure_thread_pool") as ensure_pool:
+                    with mock.patch(
+                        "pcre.pcre.submit_thread_pool_tasks",
+                        side_effect=AssertionError("unexpected executor submission"),
+                    ) as submit:
+                        matches = pattern.parallel_map(
+                            subjects, max_workers=workers, pos=3, endpos=5
+                        )
+                ensure_pool.assert_not_called()
+                submit.assert_not_called()
+                self.assertEqual([match.group() for match in matches],
+                                 [f"{index:02d}" for index in range(16)])
+                self.assertTrue(all(match.re is pattern for match in matches))
+
     def test_pattern_parallel_map(self):
         pattern = pcre.compile(r"\d+", Flag.THREADS)
         subjects = ["1", "22", "nope", "4444", "5", "66", "nope", "7777", "8"]
