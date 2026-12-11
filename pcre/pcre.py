@@ -2225,11 +2225,12 @@ def configure_match_limits(
     """Bound the work a single match may do, process-wide.
 
     These map to PCRE2's ``pcre2_set_match_limit``, ``pcre2_set_depth_limit``
-    and ``pcre2_set_heap_limit`` (heap limit is in KiB) and apply to every
-    match, search, findall, finditer, split and sub call made after the update.
-    A match that exceeds a limit raises the corresponding PCRE2 error
-    (``MATCHLIMIT``, ``DEPTHLIMIT`` or ``HEAPLIMIT``) instead of running
-    unbounded, which is useful when matching untrusted patterns or subjects.
+    and ``pcre2_set_heap_limit`` (heap limit is in KiB). The match limit
+    applies to interpreted and JIT matches. The depth and heap limits apply
+    to interpreted matches, including retries after a JIT fallback. JIT has
+    a separate stack limit. A match that exceeds an applicable limit raises
+    the corresponding PCRE2 error (``MATCHLIMIT``, ``DEPTHLIMIT`` or
+    ``HEAPLIMIT``).
 
     ``None`` leaves a limit unchanged and ``0`` restores the PCRE2 build
     default. Returns the effective limits after applying any updates.

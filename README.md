@@ -381,6 +381,9 @@ the conversion without repeating the flag.
   workers' high-level helper caches on their next cache-backed call. Backend
   scratch buffers remain thread-scoped and are released when that thread exits.
   Oversized patterns and templates are not retained.
+- `pcre.cache_strategy()` reports the cache strategy chosen at import.
+  PyPcre defaults to `"thread-local"`. Set `PYPCRE_CACHE_PATTERN_GLOBAL=1`
+  before importing PyPcre to share the compiled pattern cache across threads.
 - 🛑 `pcre.configure_match_limits(match_limit=..., depth_limit=..., heap_limit=...)`
   sets the process-wide defaults for Python matching. `match_limit` applies
   to interpreted and JIT matches. `depth_limit` and `heap_limit` (in KiB)

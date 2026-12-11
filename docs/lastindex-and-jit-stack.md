@@ -114,8 +114,11 @@ flowchart TD
 
 ## Verifying
 
+Install PyPcre from the checkout and install pytest in the same environment.
+Run the test from the repository root.
+
 ```bash
-/opt/venvs/pypcre-b/bin/python -m pytest -q \
+python -m pytest -q \
   tests/test_lastindex_replay_and_jit_stack_fallback.py
 ```
 
