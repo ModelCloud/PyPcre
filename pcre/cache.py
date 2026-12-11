@@ -133,13 +133,12 @@ _CACHE_STRATEGY = _CacheStrategy(_pcre2.get_cache_strategy())
 
 
 def cache_strategy(strategy: str | None = None) -> str:
-    """Select or query the caching strategy.
+    """Return the caching strategy selected when PyPcre was imported.
 
-    Passing ``None`` returns the active strategy name. Supported strategies are
-    ``"thread-local"`` (default) and ``"global"``.
-
-    Switching strategies after cache usage is not supported and will raise a
-    :class:`RuntimeError`.
+    The default is ``"thread-local"``. Set ``PYPCRE_CACHE_PATTERN_GLOBAL=1``
+    before importing PyPcre to select ``"global"``. An optional strategy
+    argument checks the active setting and raises :class:`RuntimeError`
+    if it requests a different strategy.
     """
 
     if strategy is None:
