@@ -375,7 +375,8 @@ def _resolve_cmake_executable() -> str | None:
     command_names = ["cmake", "cmake3"]
     candidate_paths: list[str] = []
     if explicit:
-        candidate_paths.append(explicit)
+        resolved = shutil.which(explicit) or explicit
+        candidate_paths.append(os.path.abspath(resolved))
     candidate_paths.extend(_executable_candidates_from_path(command_names, os.environ.get("PATH")))
     filtered_path = _path_without_pyenv_shims()
     if filtered_path:
@@ -701,20 +702,30 @@ def _prepare_pcre2_source() -> tuple[list[str], list[str], list[str]]:
                         raise RuntimeError(f"Unsupported Windows Python build target: {target}")
                     cmake_args += ["-A", architecture]
             else:
-                ninja = shutil.which("ninja")
-                if ninja:
-                    cmake_args += ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"]
+                generator = env.get("CMAKE_GENERATOR")
+                if not generator and (ninja := shutil.which("ninja")):
+                    generator = "Ninja"
                     env.setdefault("CMAKE_MAKE_PROGRAM", ninja)
-                else:
-                    cmake_args += ["-DCMAKE_BUILD_TYPE=Release"]
+                if generator:
+                    cmake_args += ["-G", generator]
+                cmake_args += ["-DCMAKE_BUILD_TYPE=Release"]
+                if sys.platform == "darwin":
+                    architectures = _extract_macos_architectures(shlex.split(env.get("ARCHFLAGS", "")))
+                    if architectures:
+                        cmake_args.append("-DCMAKE_OSX_ARCHITECTURES=" + ";".join(architectures))
+                    deployment_target = (
+                        env.get("MACOSX_DEPLOYMENT_TARGET")
+                        or sysconfig.get_config_var("MACOSX_DEPLOYMENT_TARGET")
+                    )
+                    if deployment_target:
+                        cmake_args.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target}")
 
             try:
                 subprocess.run(cmake_args, cwd=destination, env=env, check=True)
-                build_command = [cmake_executable, "--build", str(build_dir)]
-                if _is_windows_platform():
-                    build_command += ["--config", "Release", "--parallel", "8"]
-                else:
-                    build_command += ["--parallel", "8"]
+                build_command = [
+                    cmake_executable, "--build", str(build_dir),
+                    "--config", "Release", "--parallel", "8",
+                ]
                 subprocess.run(build_command, cwd=destination, env=env, check=True)
             except (FileNotFoundError, subprocess.CalledProcessError) as exc:
                 raise RuntimeError(

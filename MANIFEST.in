@@ -1,2 +1,3 @@
 include pcre_ext/*.h
 include CHANGELOG.md
+include setup_utils.py
