@@ -104,3 +104,33 @@ def test_flags_follow_leading_compile_modes(source, flags, present, absent, subj
     assert compiled.flags & present == present
     assert not compiled.flags & absent
     assert compiled.fullmatch(subject)
+
+
+@pytest.mark.parametrize(
+    ("source", "flags", "subject"),
+    [
+        ("(?#note)(?i)a", 0, "A"),
+        (" \t(?i)a", pcre.X, "A"),
+        ("(?x)# note\n(?i)a", 0, "A"),
+        ("(*CRLF)(?x)# note\r\n(?i)a", 0, "A"),
+        ("(*ANY)(?x)# note\u2028(?i)a", 0, "A"),
+        ("(?x)\u0085\u200e(?i)a", 0, "A"),
+        (b"(?x)\x85(?i)a", 0, b"A"),
+        (r"\Q\E(?i)a", 0, "A"),
+        (r"\E(?i)a", 0, "A"),
+    ],
+)
+def test_ignored_pattern_prefixes_keep_effective_inline_flags(source, flags, subject):
+    compiled = pcre.compile(source, flags)
+    assert compiled.flags & pcre.I
+    assert compiled.fullmatch(subject)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "subject"),
+    [(r"(?x)\Q \E(?i)a", " A"), (" (?i)a", " A"), ("(?#note)(?i:a)", "A")],
+)
+def test_flag_discovery_stops_at_a_real_token_or_scoped_group(pattern, subject):
+    compiled = pcre.compile(pattern)
+    assert not compiled.flags & pcre.I
+    assert compiled.fullmatch(subject)

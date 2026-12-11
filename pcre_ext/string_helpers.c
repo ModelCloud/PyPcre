@@ -507,8 +507,8 @@ pattern_newline(const char *start, const char *end, int *utf)
     return newline;
 }
 
-static const char *
-extended_comment_end(const char *start, const char *end, uint32_t newline, int utf)
+const char *
+skip_extended_comment(const char *start, const char *end, uint32_t newline, int utf)
 {
     for (const char *p = start; p < end; ++p) {
         unsigned char ch = (unsigned char)*p;
@@ -714,7 +714,7 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
         if (verb_name && *p == ')') {
             verb_name = 0;
         } else if (class_state == 0 && extended && *p == '#') {
-            copy_through = extended_comment_end(p + 1, end, newline, utf);
+            copy_through = skip_extended_comment(p + 1, end, newline, utf);
         } else if (!verb_name && class_state == 0 && *p == '(') {
             const char *label = verb_label_start(p, end);
             if (label != NULL) {
