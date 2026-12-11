@@ -61,7 +61,7 @@ def test_stdlib_style_flag_aliases():
     assert pcre.S == pcre.Flag.DOTALL
     assert pcre.VERBOSE == pcre.Flag.EXTENDED
     assert pcre.X == pcre.Flag.EXTENDED
-    ascii_alias = pcre.Flag.NO_UTF | pcre.Flag.NO_UCP
+    ascii_alias = pcre.Flag.NO_UCP
     assert pcre.ASCII == ascii_alias
     assert pcre.A == ascii_alias
     assert pcre.UNICODE == 0

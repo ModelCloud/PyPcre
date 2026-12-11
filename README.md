@@ -299,7 +299,8 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
 
 - Module-level helpers and the `Pattern` class follow the same call shapes as
   the standard library `re` module, including `pos`, `endpos`, and `flags`
-  behavior.
+  behavior. After clamping bounds to the subject, PyPcre returns None for a
+  reversed range even for a zero-width prefix match.
 - Python 3.15's `prefixmatch()` alias is available at both the module level
   and on compiled `Pattern` objects, and `re.NOFLAG` is re-exported as the
   zero-value compatibility alias.
@@ -340,8 +341,9 @@ the conversion without repeating the flag.
 ### Common issues ⚠️
 
 - Unsupported stdlib flags such as `re.DEBUG`, `re.LOCALE`, and `re.ASCII`
-  raise `ValueError`. If you want ASCII-style behavior, use `pcre.ASCII` or
-  `Flag.NO_UTF | Flag.NO_UCP`.
+  raise `ValueError`. For ASCII character shorthands such as `\w`, use
+  `pcre.ASCII` or `Flag.NO_UCP`. Text still matches Unicode code points.
+  Use bytes patterns and subjects for byte-oriented matching.
 - Replacement types must match the subject type: text patterns use `str`
   replacements, while byte patterns use bytes-like replacements.
 - If you are porting patterns from the third-party `regex` package, check

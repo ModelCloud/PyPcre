@@ -11,6 +11,7 @@ import re as _std_re
 import warnings as _warnings
 from collections.abc import Iterable, Iterator, Mapping
 from functools import lru_cache
+from itertools import islice
 from threading import RLock, local
 from typing import Any, List
 
@@ -253,7 +254,7 @@ def _apply_default_unicode_flags(pattern: Any, flags: int) -> int:
     if flags & NO_UTF == 0 and flags & _pcre2.PCRE2_UTF == 0:
         flags |= _pcre2.PCRE2_UTF
 
-    if flags & NO_UCP == 0 and flags & _pcre2.PCRE2_UCP == 0:
+    if flags & (NO_UCP | int(Flag.LITERAL) | _pcre2.PCRE2_UCP) == 0:
         flags |= _pcre2.PCRE2_UCP
 
     return flags
@@ -1281,10 +1282,7 @@ class Pattern:
         substitutions = 0
         last_end = 0
 
-        for match_obj in self.finditer(subject):
-            if limit is not None and substitutions >= limit:
-                break
-
+        for match_obj in islice(self.finditer(subject), limit):
             start, end = match_obj.span()
             parts.append(
                 coerce_subject_slice(
