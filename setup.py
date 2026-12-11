@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import shlex
@@ -206,6 +207,11 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
     library_dirs = filter_incompatible_multiarch(library_dirs)
     library_files = filter_incompatible_multiarch(library_files)
+    if source_library_files and not any(
+        path in library_files and Path(path).suffix.lower() != ".dll"
+        for path in source_library_files
+    ):
+        raise RuntimeError("Built PCRE2 library does not match the Python extension target")
     for path in explicit_library_files:
         if path not in library_files:
             raise RuntimeError(f"Explicit PCRE2 library has an incompatible Python target: {path}")
@@ -305,6 +311,12 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
     extra_link_args = filter_with_real_path(extra_link_args)
     extra_link_args.extend(shlex.split(os.environ.get("PYPCRE_LDFLAGS", "")))
+    if sys.platform == "darwin" and (target := os.environ.get("MACOSX_DEPLOYMENT_TARGET")):
+        # Python may hardcode its own deployment flag in the compiler command.
+        # Use the requested target for both halves of the extension build.
+        deployment_flag = f"-mmacosx-version-min={target}"
+        extra_compile_args.append(deployment_flag)
+        extra_link_args.append(deployment_flag)
     config = {
         "include_dirs": include_dirs,
         "library_dirs": library_dirs,
@@ -322,10 +334,43 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 class PyPcreBuildExt(build_ext):
     def build_extensions(self):
         config = collect_build_config()
+        version = self.distribution.get_version()
+        # Distutils considers timestamps only. Keep a dependency whose content
+        # changes when the effective build settings change.
+        stamp = Path(self.build_temp) / "pypcre-build-config.json"
+        compiler_commands = {
+            name: value
+            for name in ("compiler", "compiler_so", "compiler_cxx", "linker_so",
+                         "cc", "linker")
+            if isinstance(value := getattr(self.compiler, name, None), (list, tuple, str))
+        }
+        build_settings = json.dumps(
+            {
+                "config": config,
+                "version": version,
+                "compiler": compiler_commands,
+                "debug": self.debug,
+                "environment": {
+                    name: os.environ.get(name)
+                    for name in ("ARCHFLAGS", "CFLAGS", "CPPFLAGS", "LDFLAGS",
+                                 "MACOSX_DEPLOYMENT_TARGET", "SDKROOT")
+                },
+            },
+            sort_keys=True,
+        )
+        if not stamp.is_file() or stamp.read_text(encoding="utf-8") != build_settings:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(build_settings, encoding="utf-8")
+
+        linked_files = [
+            argument for argument in config["extra_link_args"] if Path(argument).is_file()
+        ]
         for extension in self.extensions:
             for name, values in config.items():
                 setattr(extension, name, values)
-        version = self.distribution.get_version()
+            extension.depends = list(dict.fromkeys([
+                *extension.depends, str(stamp), *linked_files,
+            ]))
         self.compiler.define_macro("PYPCRE_VERSION", f'"{version}"')
         super().build_extensions()
 
@@ -354,7 +399,7 @@ class PyPcreWheel(bdist_wheel):
 EXTENSION = Extension(
     name="pcre_ext_c",
     sources=MODULE_SOURCES,
-    depends=["pyproject.toml"],
+    depends=["pyproject.toml", "setup.py", "setup_utils.py"],
 )
 
 setup(

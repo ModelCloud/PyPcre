@@ -100,18 +100,19 @@ def test_wsl_windows_uses_pkg_config(monkeypatch, setup_module):
     assert "pcre2-8" in config["libraries"]
 
 
-def test_extension_uses_distribution_version(setup_module):
+def test_extension_uses_distribution_version(setup_module, tmp_path):
     from setuptools import Distribution
 
     command = setup_module.PyPcreBuildExt(Distribution({"version": "1.2.3rc4"}))
     command.compiler = mock.Mock()
-    command.extensions = [setup_module.EXTENSION]
+    command.build_temp = str(tmp_path / "build")
+    command.extensions = [mock.Mock(depends=["pyproject.toml"])]
     with mock.patch.object(setup_module.build_ext, "build_extensions") as build:
         command.build_extensions()
 
     command.compiler.define_macro.assert_called_once_with("PYPCRE_VERSION", '"1.2.3rc4"')
     build.assert_called_once_with()
-    assert "pyproject.toml" in setup_module.EXTENSION.depends
+    assert "pyproject.toml" in command.extensions[0].depends
 
 
 
@@ -159,3 +160,102 @@ def test_explicit_visual_studio_generator_matches_python_target(
     assert configure[configure.index("-G") + 1] == "Visual Studio 18 2026"
     assert configure[configure.index("-A") + 1] == expected
     detector.assert_not_called()
+
+
+
+def test_build_configuration_is_an_incremental_dependency(monkeypatch, setup_module, tmp_path):
+    from setuptools import Distribution
+
+    archive = tmp_path / "libpcre2-8.a"
+    archive.touch()
+    config = {"extra_compile_args": [], "extra_link_args": [str(archive)]}
+    monkeypatch.setattr(setup_module, "collect_build_config", lambda: config)
+    command = setup_module.PyPcreBuildExt(Distribution({"version": "1.0"}))
+    command.build_temp = str(tmp_path / "build")
+    command.compiler = mock.Mock()
+    extension = mock.Mock(depends=[])
+    command.extensions = [extension]
+
+    stamp = Path(command.build_temp) / "pypcre-build-config.json"
+    with mock.patch.object(setup_module.build_ext, "build_extensions"):
+        command.build_extensions()
+        original = stamp.read_text()
+        original_time = stamp.stat().st_mtime_ns
+        command.build_extensions()
+        assert stamp.stat().st_mtime_ns == original_time
+
+        config["extra_compile_args"].append("-DPYPCRE_TEST_CHANGE=1")
+        command.build_extensions()
+        assert stamp.read_text() != original
+
+    assert extension.depends == [str(stamp), str(archive)]
+
+
+def test_source_build_rejects_unusable_archive(monkeypatch, setup_module):
+    archive = "/tmp/libpcre2-8.a"
+    monkeypatch.setattr(setup_module, "prepare_pcre2_source", lambda: ([], [], [archive]))
+    monkeypatch.setattr(setup_module, "filter_incompatible_multiarch", lambda paths: [])
+    with pytest.raises(RuntimeError, match="Built PCRE2 library does not match"):
+        setup_module.collect_build_config()
+
+
+@pytest.mark.parametrize("target", [None, "12.3"])
+def test_posix_cmake_uses_requested_generator_and_macos_target(monkeypatch, tmp_path, target):
+    destination = tmp_path / "pcre2-test"
+    (destination / ".git").mkdir(parents=True)
+    monkeypatch.setattr(setup_utils, "_PCRE_EXT_DIR", tmp_path)
+    monkeypatch.setattr(setup_utils, "_PCRE2_TAG", "pcre2-test")
+    monkeypatch.setattr(setup_utils, "_verify_pcre2_checkout", mock.Mock())
+    monkeypatch.setattr(setup_utils, "_clean_previous_build", mock.Mock())
+    monkeypatch.setattr(setup_utils, "_resolve_cmake_executable", lambda: "cmake")
+    monkeypatch.setattr(setup_utils, "_is_windows_platform", lambda: False)
+    monkeypatch.setattr(setup_utils, "_is_solaris_platform", lambda: False)
+    monkeypatch.setattr(setup_utils.sys, "platform", "darwin")
+    monkeypatch.setattr(setup_utils.sysconfig, "get_config_var", lambda name: "11.0")
+    monkeypatch.setattr(setup_utils.shutil, "which", lambda name: "/tools/ninja")
+    monkeypatch.setattr(setup_utils, "_LIBRARY_SEARCH_PATTERNS", ("*.a",))
+    monkeypatch.setenv("PYPCRE_BUILD_FROM_SOURCE", "1")
+    monkeypatch.setenv("CMAKE_GENERATOR", "Unix Makefiles")
+    monkeypatch.setenv("ARCHFLAGS", "-arch arm64 -arch x86_64")
+    if target is None:
+        monkeypatch.delenv("MACOSX_DEPLOYMENT_TARGET", raising=False)
+    else:
+        monkeypatch.setenv("MACOSX_DEPLOYMENT_TARGET", target)
+
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if command[:2] == ["cmake", "--build"]:
+            (destination / "libpcre2-8.a").touch()
+
+    monkeypatch.setattr(setup_utils.subprocess, "run", run)
+    setup_utils.prepare_pcre2_source()
+
+    configure = calls[1]
+    assert configure[configure.index("-G") + 1] == "Unix Makefiles"
+    assert "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" in configure
+    assert f"-DCMAKE_OSX_DEPLOYMENT_TARGET={target or '11.0'}" in configure
+
+
+def test_relative_cmake_is_resolved_before_switching_directories(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CMAKE_EXECUTABLE", "./cmake-wrapper")
+    run = mock.Mock(return_value=mock.Mock(stdout="cmake version 4.0"))
+    monkeypatch.setattr(setup_utils.subprocess, "run", run)
+    monkeypatch.setattr(setup_utils, "_executable_candidates_from_system_tools", lambda names: [])
+    expected = str(Path.cwd() / "cmake-wrapper")
+    assert setup_utils._resolve_cmake_executable() == expected
+    assert run.call_args.args[0] == [expected, "--version"]
+
+
+
+def test_macos_config_uses_requested_deployment_target(monkeypatch, setup_module):
+    monkeypatch.setattr(setup_module.sys, "platform", "darwin")
+    monkeypatch.setattr(setup_module, "run_pkg_config", lambda argument: [])
+    monkeypatch.setenv("MACOSX_DEPLOYMENT_TARGET", "13.3")
+
+    config = setup_module.collect_build_config()
+
+    assert config["extra_compile_args"][-1] == "-mmacosx-version-min=13.3"
+    assert config["extra_link_args"][-1] == "-mmacosx-version-min=13.3"

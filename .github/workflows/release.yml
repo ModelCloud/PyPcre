@@ -123,6 +123,8 @@ jobs:
 
       - name: Compile
         if: runner.os != 'Linux'
+        env:
+          PYPCRE_BUILD_FROM_SOURCE: ${{ runner.os == 'macOS' && '1' || '' }}
         run: |
           python -V
           python -m build -w --no-isolation
@@ -136,6 +138,9 @@ jobs:
           twine check dist/$whl
           uv pip install dist/* --system
           python -I -c "import pcre; assert pcre.search('abc', 'abc')"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python -I -c "import pcre; assert pcre.compile('abc', pcre.Flag.JIT).search('abc')"
+          fi
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
