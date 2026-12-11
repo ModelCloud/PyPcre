@@ -144,6 +144,27 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
     for path in source_library_files:
         extend_unique(library_files, path)
 
+    extend_env_paths(include_dirs, "PYPCRE_INCLUDE_DIR")
+
+    explicit_library_files: list[str] = []
+    env_lib_path = os.environ.get("PYPCRE_LIBRARY_PATH")
+    if env_lib_path:
+        for raw_path in env_lib_path.split(os.pathsep):
+            candidate = raw_path.strip()
+            if not candidate:
+                continue
+            path = Path(candidate)
+            if path.is_file() or any(candidate.endswith(ext) for ext in LIB_EXTENSIONS):
+                extend_unique(library_files, str(path))
+                extend_unique(explicit_library_files, str(path))
+                parent = str(path.parent)
+                if parent:
+                    extend_unique(library_dirs, parent)
+            else:
+                extend_unique(library_dirs, candidate)
+
+    extend_env_paths(library_dirs, "PYPCRE_LIBRARY_DIR")
+
     use_pkg_config = not source_library_files and (
         not is_windows_platform() or is_wsl_environment()
     )
@@ -167,26 +188,6 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
                 extend_unique(libraries, flag[2:])
             else:
                 extra_link_args.append(flag)
-
-    extend_env_paths(include_dirs, "PYPCRE_INCLUDE_DIR")
-    extend_env_paths(library_dirs, "PYPCRE_LIBRARY_DIR")
-
-    explicit_library_files: list[str] = []
-    env_lib_path = os.environ.get("PYPCRE_LIBRARY_PATH")
-    if env_lib_path:
-        for raw_path in env_lib_path.split(os.pathsep):
-            candidate = raw_path.strip()
-            if not candidate:
-                continue
-            path = Path(candidate)
-            if path.is_file() or any(candidate.endswith(ext) for ext in LIB_EXTENSIONS):
-                extend_unique(library_files, str(path))
-                extend_unique(explicit_library_files, str(path))
-                parent = str(path.parent)
-                if parent:
-                    extend_unique(library_dirs, parent)
-            else:
-                extend_unique(library_dirs, candidate)
 
     extend_env_paths(libraries, "PYPCRE_LIBRARIES")
 
@@ -413,9 +414,19 @@ class PyPcreSdist(sdist):
 
 
 class PyPcreWheel(bdist_wheel):
+    _packing_binary = False
+
+    def run(self):
+        self._packing_binary = True
+        try:
+            super().run()
+        finally:
+            self._packing_binary = False
+
     def get_tag(self):
         python, abi, platform_tag = super().get_tag()
-        if sys.platform != "darwin":
+        # PEP 660 asks for a tag without staging a distributable extension.
+        if sys.platform != "darwin" or not self._packing_binary:
             return python, abi, platform_tag
         # Universal Python can build a single-architecture extension.
         # Derive this wheel's platform from the extension that will ship.

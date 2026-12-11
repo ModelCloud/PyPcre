@@ -312,3 +312,46 @@ def test_extension_declares_native_header_dependencies(setup_module):
     assert {
         path.relative_to(ROOT).as_posix() for path in (ROOT / "pcre_ext").glob("*.h")
     } <= dependencies
+
+
+def test_editable_wheel_tag_does_not_require_a_staged_binary(setup_module, monkeypatch, tmp_path):
+    from setuptools import Distribution
+
+    wheel = setup_module.PyPcreWheel(Distribution())
+    wheel.bdist_dir = str(tmp_path / "empty-wheel")
+    tag = ("cp314", "cp314", "macosx_11_0_arm64")
+    monkeypatch.setattr(setup_module, "sys", SimpleNamespace(platform="darwin"))
+    with mock.patch.object(setup_module.bdist_wheel, "get_tag", return_value=tag):
+        assert wheel.get_tag() == tag
+        wheel._packing_binary = True
+        with pytest.raises(RuntimeError, match="Expected one native extension"):
+            wheel.get_tag()
+
+
+def test_explicit_pcre2_directories_precede_pkg_config(monkeypatch, setup_module, tmp_path):
+    configured = tmp_path / "configured"
+    default = tmp_path / "pkg-config"
+    monkeypatch.setenv("PYPCRE_INCLUDE_DIR", str(configured / "include"))
+    monkeypatch.setenv("PYPCRE_LIBRARY_PATH", str(configured / "lib"))
+    monkeypatch.setenv("PYPCRE_LIBRARY_DIR", str(configured / "other-lib"))
+    monkeypatch.setattr(setup_module, "is_windows_platform", lambda: False)
+    monkeypatch.setattr(
+        setup_module, "run_pkg_config",
+        lambda option: (
+            [f"-I{default / 'include'}"] if option == "--cflags"
+            else [f"-L{default / 'lib'}", "-lpcre2-8"]
+        ),
+    )
+    monkeypatch.setattr(
+        setup_module, "locate_library_file",
+        lambda directory: directory / "libpcre2-8.a",
+    )
+
+    config = setup_module.collect_build_config()
+
+    assert config["include_dirs"][:2] == [str(configured / "include"), str(default / "include")]
+    assert config["extra_link_args"][:3] == [
+        str(configured / "lib/libpcre2-8.a"),
+        str(configured / "other-lib/libpcre2-8.a"),
+        str(default / "lib/libpcre2-8.a"),
+    ]
