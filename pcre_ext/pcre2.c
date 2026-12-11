@@ -51,6 +51,26 @@ static int jit_anchor_fixup_needed(void);
 
 #define PARTIAL_MATCH_OPTIONS (PCRE2_PARTIAL_SOFT | PCRE2_PARTIAL_HARD)
 
+/* Validate these before any shortcut that skips the PCRE2 match call. */
+static inline int
+validate_execution_options(PatternObject *pattern, uint32_t options, uint32_t implicit_options)
+{
+    uint32_t allowed = PCRE2_ANCHORED | PCRE2_ENDANCHORED | PCRE2_NOTBOL |
+        PCRE2_NOTEOL | PCRE2_NOTEMPTY | PCRE2_NOTEMPTY_ATSTART |
+        PCRE2_NO_UTF_CHECK | PARTIAL_MATCH_OPTIONS | PCRE2_NO_JIT |
+        PCRE2_COPY_MATCHED_SUBJECT;
+#ifdef PCRE2_DISABLE_RECURSELOOP_CHECK
+    allowed |= PCRE2_DISABLE_RECURSELOOP_CHECK;
+#endif
+    if ((options & ~allowed) ||
+        ((options & PARTIAL_MATCH_OPTIONS) &&
+         ((options | pattern->compile_options | implicit_options) & PCRE2_ENDANCHORED))) {
+        raise_pcre_error("match", PCRE2_ERROR_BADOPTION, 0);
+        return -1;
+    }
+    return 0;
+}
+
 /* Explicit execution anchors require the standard entry point to backtrack
  * and validate against the requested boundaries. Direct JIT ignores them. */
 static inline int
@@ -3216,7 +3236,8 @@ Pattern_create_finditer(PatternObject *pattern,
         goto error;
     }
 
-    if (ensure_subject_type_compatible(pattern, subject_obj, iter->subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(pattern, subject_obj, iter->subject_is_bytes) < 0 ||
+        validate_execution_options(pattern, options, 0) < 0) {
         goto error;
     }
 
@@ -3233,14 +3254,19 @@ Pattern_create_finditer(PatternObject *pattern,
     Py_ssize_t resolved_end_byte = iter->subject_length_bytes;
     int has_endpos = 0;
 
-    int impossible_range = 0;
     if (endpos >= 0) {
         has_endpos = 1;
         if (endpos > logical_length) {
             endpos = logical_length;
         }
         if (endpos < pos) {
-            impossible_range = 1;
+            // No character offsets or match state are needed for an empty iterator.
+            iter->exhausted = 1;
+            iter->utf8_data = NULL;
+            Py_CLEAR(iter->utf8_owner);
+            Py_CLEAR(iter->subject);
+            PyObject_GC_Track(iter);
+            return (PyObject *)iter;
         }
         resolved_end = endpos;
     }
@@ -3261,7 +3287,6 @@ Pattern_create_finditer(PatternObject *pattern,
     iter->resolved_end = resolved_end;
     iter->resolved_end_byte = resolved_end_byte;
     iter->has_endpos = has_endpos;
-    iter->exhausted = impossible_range;
     iter->retry = GLOBAL_NO_RETRY;
 
     iter->byte_to_index_cached_index = pos;
@@ -3616,13 +3641,12 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         return NULL;
     }
 
-    int partial = (options & PARTIAL_MATCH_OPTIONS) != 0;
-    if (partial && (mode == EXEC_MODE_FULLMATCH ||
-        ((options | self->compile_options) & PCRE2_ENDANCHORED))) {
+    uint32_t implicit_options = mode == EXEC_MODE_FULLMATCH ? PCRE2_ENDANCHORED : 0;
+    if (validate_execution_options(self, options, implicit_options) < 0) {
         Py_DECREF(utf8_owner);
-        raise_pcre_error("match", PCRE2_ERROR_BADOPTION, 0);
         return NULL;
     }
+    int partial = (options & PARTIAL_MATCH_OPTIONS) != 0;
 
     if (pos < 0) {
         pos = 0;
@@ -4229,7 +4253,8 @@ Pattern_findall(PatternObject *self,
         goto error;
     }
 
-    if (ensure_subject_type_compatible(self, subject_obj, subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(self, subject_obj, subject_is_bytes) < 0 ||
+        validate_execution_options(self, options, 0) < 0) {
         goto error;
     }
 

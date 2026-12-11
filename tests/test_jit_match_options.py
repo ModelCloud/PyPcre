@@ -87,3 +87,16 @@ def test_fullmatch_rejects_partial_options_before_literal_prescan(option):
 
     with pytest.raises(pcre.PcreErrorBadoption):
         pattern.fullmatch("", options=option)
+
+
+@pytest.mark.parametrize("method", ["match", "search", "fullmatch", "findall", "finditer"])
+@pytest.mark.parametrize(
+    "options", [Flag.DFA_RESTART, Flag.ENDANCHORED | Flag.PARTIAL_SOFT]
+)
+def test_invalid_options_raise_even_when_no_result_is_possible(method, options):
+    pattern = pcre.compile("a", Flag.NO_JIT)
+    for args in [("a",), ("z",), ("a", 1, 0)]:
+        with pytest.raises(pcre.PcreErrorBadoption):
+            result = getattr(pattern, method)(*args, options=options)
+            if method == "finditer":
+                list(result)
