@@ -72,12 +72,8 @@ class TestThreadedBackend(unittest.TestCase):
         pattern = pcre.compile(r"\w+", Flag.THREADS)
         subjects = [word * 2_000 for word in ("alpha", "beta", "gamma", "delta", "epsilon")]
         executor = thread_utils.ensure_thread_pool(2)
-        with (
-            mock.patch("pcre.pcre.ensure_thread_pool", return_value=executor),
-            mock.patch("pcre.pcre.get_thread_pool_size", return_value=2),
-            mock.patch.object(executor, "submit", wraps=executor.submit) as submit,
-        ):
-            results = pcre.parallel_map(pattern, subjects, method="search")
+        with mock.patch.object(executor, "submit", wraps=executor.submit) as submit:
+            results = pcre.parallel_map(pattern, subjects, method="search", max_workers=2)
 
         self.assertEqual([match.group(0) for match in results], subjects)
         # Five inputs on two workers are split into three ordered batches.
