@@ -160,7 +160,7 @@ def _benchmark_strategy(
                     THREAD_COUNT + 1, action=start_clock, timeout=20
                 )
                 stop_barrier = threading.Barrier(
-                    THREAD_COUNT + 1, action=stop_clock, timeout=20
+                    THREAD_COUNT, action=stop_clock, timeout=20
                 )
 
                 def worker() -> None:
@@ -181,13 +181,14 @@ def _benchmark_strategy(
 
                 try:
                     start_barrier.wait()
-                    stop_barrier.wait()
                 except threading.BrokenBarrierError as exc:
                     raise RuntimeError("cache benchmark worker failed", errors) from exc
                 finally:
                     for thread in workers:
                         thread.join()
 
+                if errors:
+                    raise RuntimeError("cache benchmark worker failed", errors)
                 best = min(best, finished - started)
 
             return best
