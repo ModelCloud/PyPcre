@@ -254,6 +254,8 @@ numbers = pattern.findall(b"line 1\nline 22")
 - `Match` objects expose the usual `group()`, `groups()`, `groupdict()`,
   `start()`, `end()`, `span()`, and `expand()` methods, along with `.re`,
   `.string`, `.pos`, `.endpos`, `.lastindex`, `.lastgroup`, and `.regs`.
+  A `finditer()` iterator releases its subject and matcher when exhausted.
+  A terminal matching error ends the iterator and earlier matches remain usable.
 - Flags are available through `pcre.Flag` and familiar aliases such as
   `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE`, `ASCII`, `UNICODE`, and
   `NOFLAG`. PCRE2's multiline caret skips the empty line after a final

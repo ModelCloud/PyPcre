@@ -2703,6 +2703,39 @@ finditer_release_match_state(FindIterObject *self)
     }
 }
 
+typedef struct {
+    PyObject *public_pattern;
+    PyObject *pattern;
+    PyObject *subject;
+    PyObject *utf8_owner;
+} FindIterOwners;
+
+static FindIterOwners
+finditer_take_owners(FindIterObject *self)
+{
+    FindIterOwners owners = {
+        self->public_pattern,
+        (PyObject *)self->pattern,
+        self->subject,
+        self->utf8_owner,
+    };
+    self->public_pattern = NULL;
+    self->pattern = NULL;
+    self->subject = NULL;
+    self->utf8_owner = NULL;
+    self->utf8_data = NULL;
+    return owners;
+}
+
+static void
+finditer_release_owners(FindIterOwners owners)
+{
+    Py_XDECREF(owners.public_pattern);
+    Py_XDECREF(owners.pattern);
+    Py_XDECREF(owners.subject);
+    Py_XDECREF(owners.utf8_owner);
+}
+
 static void
 FindIter_dealloc(FindIterObject *self)
 {
@@ -2714,10 +2747,7 @@ FindIter_dealloc(FindIterObject *self)
         self->lock = NULL;
     }
 #endif
-    Py_XDECREF(self->public_pattern);
-    Py_XDECREF(self->pattern);
-    Py_XDECREF(self->subject);
-    Py_XDECREF(self->utf8_owner);
+    finditer_release_owners(finditer_take_owners(self));
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
 
@@ -2824,7 +2854,7 @@ retry:
         } else if (rc < 0) {
             PCRE2_SIZE error_offset = pcre2_get_startchar(self->match_data);
             raise_pcre_error("jit_match", rc, error_offset);
-            return NULL;
+            goto exhausted;
         } else if (rc >= 0) {
             goto matched;
         }
@@ -2855,7 +2885,7 @@ retry:
         if (rc < 0) {
             PCRE2_SIZE error_offset = pcre2_get_startchar(self->match_data);
             raise_pcre_error("match", rc, error_offset);
-            return NULL;
+            goto exhausted;
         }
     }
 
@@ -2864,7 +2894,7 @@ matched:
     ovector = pcre2_get_ovector_pointer(self->match_data);
     if (ovector == NULL || available_pairs == 0) {
         PyErr_SetString(PyExc_RuntimeError, "PCRE2 returned empty match data");
-        return NULL;
+        goto exhausted;
     }
 
     expected_pairs = (uint64_t)self->pattern->capture_count + 1;
@@ -2980,9 +3010,6 @@ FindIter_iternext(FindIterObject *self)
     /* PyMutex parks GC-safely: a blocked waiter neither holds the GIL nor
      * stalls a free-threaded stop-the-world pause. */
     PyMutex_Lock(&self->lock);
-    PyObject *result = FindIter_iternext_unlocked(self);
-    PyMutex_Unlock(&self->lock);
-    return result;
 #else
     if (!PyThread_acquire_lock(self->lock, NOWAIT_LOCK)) {
         /* Blocking while holding the GIL would deadlock against the holder,
@@ -2991,10 +3018,20 @@ FindIter_iternext(FindIterObject *self)
         PyThread_acquire_lock(self->lock, WAIT_LOCK);
         Py_END_ALLOW_THREADS
     }
-    PyObject *result = FindIter_iternext_unlocked(self);
-    PyThread_release_lock(self->lock);
-    return result;
 #endif
+    PyObject *result = FindIter_iternext_unlocked(self);
+    FindIterOwners owners = {0};
+    if (self->exhausted && self->pattern != NULL) {
+        owners = finditer_take_owners(self);
+    }
+#if PY_VERSION_HEX >= 0x030D0000
+    PyMutex_Unlock(&self->lock);
+#else
+    PyThread_release_lock(self->lock);
+#endif
+    // Weakref callbacks and finalizers can reenter this iterator.
+    finditer_release_owners(owners);
+    return result;
 }
 
 static int
@@ -3271,9 +3308,7 @@ Pattern_create_finditer(PatternObject *pattern,
         if (endpos < pos) {
             // No character offsets or match state are needed for an empty iterator.
             iter->exhausted = 1;
-            iter->utf8_data = NULL;
-            Py_CLEAR(iter->utf8_owner);
-            Py_CLEAR(iter->subject);
+            finditer_release_owners(finditer_take_owners(iter));
             PyObject_GC_Track(iter);
             return (PyObject *)iter;
         }

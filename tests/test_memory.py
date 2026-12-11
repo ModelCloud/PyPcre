@@ -216,6 +216,56 @@ def test_pattern_source_ownership_cycle_is_collectable() -> None:
     _assert_collected(ref)
 
 
+@pytest.mark.parametrize("operation", ["success", "miss", "reversed"])
+def test_public_finditer_releases_subject_at_exhaustion(operation: str) -> None:
+    subject = memoryview(b"aba")
+    after_release = []
+    ref = weakref.ref(subject, lambda _: after_release.append(next(iterator, None)))
+    if operation == "success":
+        iterator = pcre.finditer(b"a", subject)
+    elif operation == "miss":
+        iterator = pcre.finditer(b"z", subject)
+    else:
+        iterator = pcre.compile(b"a").finditer(subject, pos=2, endpos=1)
+    del subject
+
+    assert len(list(iterator)) == (2 if operation == "success" else 0)
+    assert ref() is None
+    assert after_release == [None]
+    assert next(iterator, None) is None
+
+
+def test_public_finditer_releases_pattern_at_exhaustion() -> None:
+    class WeakPattern(pcre.Pattern):
+        pass
+
+    pattern = WeakPattern(raw.compile(b"a", jit=False))
+    ref = weakref.ref(pattern)
+    iterator = pattern.finditer(b"aba")
+    del pattern
+
+    assert len(list(iterator)) == 2
+    assert ref() is None
+
+
+def test_public_finditer_partial_error_exhausts_but_preserves_prior_match() -> None:
+    subject = memoryview(b"aba")
+    ref = weakref.ref(subject)
+    pattern = pcre.compile(rb"(?P<part>ab)", pcre.Flag.NO_JIT)
+    iterator = pattern.finditer(subject, options=pcre.Flag.PARTIAL_SOFT)
+    match = next(iterator)
+    del subject
+
+    with pytest.raises(pcre.PcreErrorPartial):
+        next(iterator)
+    assert next(iterator, None) is None
+    assert match.string is ref()
+    assert match.group("part") == b"ab"
+    assert match.lastgroup == "part"
+    del match
+    assert ref() is None
+
+
 @pytest.mark.parametrize("scope", ["thread-local", "global"])
 def test_match_data_cache_releases_large_interpreter_frames(scope: str) -> None:
     script = textwrap.dedent(r"""
