@@ -335,6 +335,11 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
 
 class PyPcreBuildExt(build_ext):
+    def run(self):
+        if sys.implementation.name != "cpython":
+            raise RuntimeError("PyPcre requires CPython 3.10 or later to build its native extension.")
+        super().run()
+
     def build_extensions(self):
         config = collect_build_config()
         version = self.distribution.get_version()

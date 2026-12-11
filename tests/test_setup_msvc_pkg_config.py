@@ -1,6 +1,7 @@
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -98,6 +99,19 @@ def test_wsl_windows_uses_pkg_config(monkeypatch, setup_module):
     assert ("PCRE2_CODE_UNIT_WIDTH", "8") in config["define_macros"]
     assert "/mingw64/lib" in config["library_dirs"]
     assert "pcre2-8" in config["libraries"]
+
+
+def test_build_rejects_unsupported_python_before_running_the_compiler(setup_module, monkeypatch):
+    from setuptools import Distribution
+
+    runtime = SimpleNamespace(implementation=SimpleNamespace(name="pypy"))
+    monkeypatch.setattr(setup_module, "sys", runtime)
+    command = setup_module.PyPcreBuildExt(Distribution())
+
+    with mock.patch.object(setup_module.build_ext, "run") as build:
+        with pytest.raises(RuntimeError, match="requires CPython"):
+            command.run()
+        build.assert_not_called()
 
 
 def test_extension_uses_distribution_version(setup_module, tmp_path):
