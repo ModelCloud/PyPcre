@@ -49,12 +49,15 @@ static ATOMIC_VAR(int) jit_start_optimize_broken_state = ATOMIC_VAR_INIT(-1);
 static void detect_offset_limit_support(void);
 static int jit_anchor_fixup_needed(void);
 
+#define PARTIAL_MATCH_OPTIONS (PCRE2_PARTIAL_SOFT | PCRE2_PARTIAL_HARD)
+
 /* Explicit execution anchors require the standard entry point to backtrack
  * and validate against the requested boundaries. Direct JIT ignores them. */
 static inline int
 use_direct_jit(PatternObject *pattern, uint32_t options)
 {
-    return !(options & (PCRE2_ANCHORED | PCRE2_ENDANCHORED | PCRE2_NO_JIT)) &&
+    return !(options & (PCRE2_ANCHORED | PCRE2_ENDANCHORED | PCRE2_NO_JIT |
+                        PARTIAL_MATCH_OPTIONS)) &&
            pattern_jit_get(pattern);
 }
 
@@ -917,20 +920,21 @@ typedef struct {
 } LastIndexReplayState;
 
 static pcre2_code *
-pattern_get_lastindex_replay_code(PatternObject *pattern)
+pattern_get_alternate_code(PatternObject *pattern, int replay_lastindex)
 {
 #if defined(PCRE_EXT_HAVE_ATOMICS)
-    pcre2_code *cached = atomic_load_explicit(
-        &pattern->lastindex_replay_code,
-        memory_order_acquire
-    );
+    ATOMIC_VAR(pcre2_code *) *slot = replay_lastindex
+        ? &pattern->lastindex_replay_code : &pattern->partial_match_code;
+    pcre2_code *cached = atomic_load_explicit(slot, memory_order_acquire);
     if (cached != NULL) {
         return cached;
     }
 #else
+    pcre2_code **slot = replay_lastindex
+        ? &pattern->lastindex_replay_code : &pattern->partial_match_code;
     PyThread_acquire_lock(pattern->jit_lock, WAIT_LOCK);
-    if (pattern->lastindex_replay_code != NULL) {
-        pcre2_code *cached = pattern->lastindex_replay_code;
+    if (*slot != NULL) {
+        pcre2_code *cached = *slot;
         PyThread_release_lock(pattern->jit_lock);
         return cached;
     }
@@ -938,8 +942,10 @@ pattern_get_lastindex_replay_code(PatternObject *pattern)
 
     Py_ssize_t pattern_length = PyBytes_GET_SIZE(pattern->pattern_bytes);
     const char *pattern_data = PyBytes_AS_STRING(pattern->pattern_bytes);
-    uint32_t compile_options = pattern->original_compile_options |
-                               PCRE2_AUTO_CALLOUT;
+    uint32_t compile_options = pattern->original_compile_options;
+    if (replay_lastindex) {
+        compile_options |= PCRE2_AUTO_CALLOUT;
+    }
     int error_code = 0;
     PCRE2_SIZE error_offset = 0;
     pcre2_code *compiled = pcre2_compile(
@@ -954,14 +960,17 @@ pattern_get_lastindex_replay_code(PatternObject *pattern)
 #if !defined(PCRE_EXT_HAVE_ATOMICS)
         PyThread_release_lock(pattern->jit_lock);
 #endif
-        raise_pcre_error("lastindex compile", error_code, error_offset);
+        raise_pcre_error(
+            replay_lastindex ? "lastindex compile" : "partial match compile",
+            error_code, error_offset
+        );
         return NULL;
     }
 
 #if defined(PCRE_EXT_HAVE_ATOMICS)
     pcre2_code *expected = NULL;
     if (!atomic_compare_exchange_strong_explicit(
-            &pattern->lastindex_replay_code,
+            slot,
             &expected,
             compiled,
             memory_order_release,
@@ -970,10 +979,21 @@ pattern_get_lastindex_replay_code(PatternObject *pattern)
         return expected;
     }
 #else
-    pattern->lastindex_replay_code = compiled;
+    *slot = compiled;
     PyThread_release_lock(pattern->jit_lock);
 #endif
     return compiled;
+}
+
+static inline pcre2_code *
+pattern_interpreter_code(PatternObject *pattern, uint32_t options)
+{
+    /* Partial matching is interpreted. The JIT-only start-optimization
+     * workaround can change when PCRE2 reports a partial result. */
+    if ((options & PARTIAL_MATCH_OPTIONS) && pattern->jit_start_optimize_disabled) {
+        return pattern_get_alternate_code(pattern, 0);
+    }
+    return pattern->code;
 }
 
 static int
@@ -993,7 +1013,7 @@ lastindex_replay_callout(pcre2_callout_block *block, void *data)
 static int
 match_replay_lastindex(MatchObject *self, int *lastindex_out)
 {
-    pcre2_code *replay_code = pattern_get_lastindex_replay_code(self->pattern);
+    pcre2_code *replay_code = pattern_get_alternate_code(self->pattern, 1);
     if (replay_code == NULL) {
         return -1;
     }
@@ -2683,6 +2703,10 @@ retry:
     }
 
     if (!use_jit) {
+        pcre2_code *code = pattern_interpreter_code(self->pattern, options);
+        if (code == NULL) {
+            return NULL;
+        }
         uint32_t interpreter_options = options;
         if (interpreter_no_jit) {
             interpreter_options |= PCRE2_NO_JIT;
@@ -2695,7 +2719,7 @@ retry:
             }
             match_limits_apply(self->match_context);
         }
-        PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(self->pattern->code,
+        PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(code,
                                                  (PCRE2_SPTR)buffer,
                                                  exec_length,
                                                  (PCRE2_SIZE)self->current_byte,
@@ -3284,6 +3308,9 @@ Pattern_dealloc(PatternObject *self)
     if (lastindex_code != NULL) {
         pcre2_code_free(lastindex_code);
     }
+    pcre2_code_free(atomic_exchange_explicit(
+        &self->partial_match_code, NULL, memory_order_acq_rel));
+
 #else
     if (self->cached_match_data != NULL) {
         pcre2_match_data_free(self->cached_match_data);
@@ -3293,6 +3320,7 @@ Pattern_dealloc(PatternObject *self)
         pcre2_match_context_free(self->cached_match_context);
         self->cached_match_context = NULL;
     }
+    pcre2_code_free(self->partial_match_code);
     if (self->lastindex_replay_code != NULL) {
         pcre2_code_free(self->lastindex_replay_code);
         self->lastindex_replay_code = NULL;
@@ -3461,6 +3489,14 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         return NULL;
     }
 
+    int partial = (options & PARTIAL_MATCH_OPTIONS) != 0;
+    if (partial && (mode == EXEC_MODE_FULLMATCH ||
+        ((options | self->compile_options) & PCRE2_ENDANCHORED))) {
+        Py_DECREF(utf8_owner);
+        raise_pcre_error("match", PCRE2_ERROR_BADOPTION, 0);
+        return NULL;
+    }
+
     if (pos < 0) {
         pos = 0;
     }
@@ -3515,6 +3551,12 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         return NULL;
     }
 
+    pcre2_code *interpreter_code = pattern_interpreter_code(self, options);
+    if (interpreter_code == NULL) {
+        Py_DECREF(utf8_owner);
+        return NULL;
+    }
+
     /*
      * The first-literal prescan must stay conservative for ASCII letters:
      * PCRE2 reports a first code unit for patterns whose first character is
@@ -3525,7 +3567,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
      * Non-ASCII lead bytes are safe as-is: PCRE2 only reports a single first
      * code unit when every case variant shares it.
      */
-    if (mode == EXEC_MODE_SEARCH && self->has_first_literal) {
+    if (!partial && mode == EXEC_MODE_SEARCH && self->has_first_literal) {
         if (byte_start >= byte_end) {
             Py_DECREF(utf8_owner);
             Py_RETURN_NONE;
@@ -3546,7 +3588,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         }
     }
 
-    if ((mode == EXEC_MODE_MATCH || mode == EXEC_MODE_FULLMATCH) &&
+    if (!partial && (mode == EXEC_MODE_MATCH || mode == EXEC_MODE_FULLMATCH) &&
         self->has_first_literal) {
         if (byte_start >= byte_end) {
             Py_DECREF(utf8_owner);
@@ -3765,7 +3807,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         if (interpreter_no_jit) {
             interpreter_options |= PCRE2_NO_JIT;
         }
-        PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(self->code,
+        PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(interpreter_code,
                                                  (PCRE2_SPTR)buffer,
                                                  interpreter_length,
                                                  (PCRE2_SIZE)byte_start,
@@ -4111,6 +4153,11 @@ Pattern_findall(PatternObject *self,
         goto error;
     }
 
+    pcre2_code *interpreter_code = pattern_interpreter_code(self, options);
+    if (interpreter_code == NULL) {
+        goto error;
+    }
+
     match_data = pattern_match_data_acquire(self, &match_data_from_pattern);
     if (match_data == NULL) {
         PyErr_NoMemory();
@@ -4283,7 +4330,7 @@ Pattern_findall(PatternObject *self,
 
         if (!use_jit) {
             if (release_gil_for_match) {
-                PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(self->code,
+                PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(interpreter_code,
                                                          (PCRE2_SPTR)utf8_data,
                                                          exec_length,
                                                          (PCRE2_SIZE)current_byte,
@@ -4292,7 +4339,7 @@ Pattern_findall(PatternObject *self,
                                                          match_context),
                                              exec_length);
             } else {
-                rc = pcre2_match(self->code,
+                rc = pcre2_match(interpreter_code,
                                  (PCRE2_SPTR)utf8_data,
                                  exec_length,
                                  (PCRE2_SIZE)current_byte,
@@ -6026,6 +6073,7 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
     atomic_store_explicit(&pattern->cached_match_data, NULL, memory_order_relaxed);
     atomic_store_explicit(&pattern->cached_match_context, NULL, memory_order_relaxed);
     atomic_store_explicit(&pattern->lastindex_replay_code, NULL, memory_order_relaxed);
+    atomic_store_explicit(&pattern->partial_match_code, NULL, memory_order_relaxed);
 #else
     pattern->jit_lock = PyThread_allocate_lock();
     if (pattern->jit_lock == NULL) {
@@ -6039,6 +6087,7 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
     pattern->cached_match_data = NULL;
     pattern->cached_match_context = NULL;
     pattern->lastindex_replay_code = NULL;
+    pattern->partial_match_code = NULL;
 #endif
 
     pattern->code = code;
@@ -6047,6 +6096,7 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
     pattern->pattern_bytes = pattern_bytes;
     pattern->pattern_is_bytes = is_bytes;
     pattern->original_compile_options = compile_options;
+    pattern->jit_start_optimize_disabled = start_optimize_workaround;
     pattern->inline_match_options = (compile_options & PCRE2_LITERAL) ? 0 :
         leading_match_options(PyBytes_AS_STRING(pattern_bytes), pattern_length);
     pattern->compile_options = compile_options;

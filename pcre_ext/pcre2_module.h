@@ -51,6 +51,7 @@ typedef struct {
     uint32_t compile_options;
     uint32_t original_compile_options;
     uint32_t inline_match_options;
+    int jit_start_optimize_disabled;
     uint32_t capture_count;
     int pattern_is_bytes;
 #if defined(PCRE_EXT_HAVE_ATOMICS)
@@ -58,12 +59,14 @@ typedef struct {
     ATOMIC_VAR(pcre2_match_data *) cached_match_data;
     ATOMIC_VAR(pcre2_match_context *) cached_match_context;
     ATOMIC_VAR(pcre2_code *) lastindex_replay_code;
+    ATOMIC_VAR(pcre2_code *) partial_match_code;
 #else
     PyThread_type_lock jit_lock;
     int jit_enabled;
     pcre2_match_data *cached_match_data;
     pcre2_match_context *cached_match_context;
     pcre2_code *lastindex_replay_code;
+    pcre2_code *partial_match_code;
 #endif
     int has_first_literal;
     uint32_t first_literal;

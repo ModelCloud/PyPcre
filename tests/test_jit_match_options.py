@@ -52,3 +52,38 @@ def test_implicit_anchors_allow_resetting_the_reported_start(require_jit_backend
     assert pattern.match("zab") is None
     assert pattern.fullmatch("zab") is None
     assert pattern.match("zab", pos=1).span() == (2, 3)
+
+
+@pytest.mark.parametrize("option", [Flag.PARTIAL_SOFT, Flag.PARTIAL_HARD])
+@pytest.mark.parametrize("method", ["search", "match", "findall", "finditer"])
+def test_partial_options_keep_interpreted_compile_behavior(require_jit_backend, option, method):
+    expression = r"(?:(?=a)|a)"
+    def result(pattern):
+        try:
+            match = getattr(pattern, method)("", options=option)
+            return list(match) if method == "finditer" else match
+        except pcre.PcreErrorPartial:
+            return "partial"
+
+    interpreted = pcre.compile(expression, Flag.NO_JIT)
+    jitted = pcre.compile(expression, Flag.JIT)
+    assert result(jitted) == result(interpreted)
+    assert jitted.jit
+
+
+def test_partial_result_preserves_jit_code(require_jit_backend):
+    pattern = pcre.compile(r"ab", Flag.JIT)
+
+    with pytest.raises(pcre.PcreErrorPartial):
+        pattern.search("a", options=Flag.PARTIAL_SOFT)
+
+    assert pattern.jit
+    assert pattern.search("ab").group() == "ab"
+
+
+@pytest.mark.parametrize("option", [Flag.PARTIAL_SOFT, Flag.PARTIAL_HARD])
+def test_fullmatch_rejects_partial_options_before_literal_prescan(option):
+    pattern = pcre.compile(r"a.*?", Flag.NO_JIT)
+
+    with pytest.raises(pcre.PcreErrorBadoption):
+        pattern.fullmatch("", options=option)
