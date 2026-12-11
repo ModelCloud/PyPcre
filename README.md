@@ -460,7 +460,12 @@ the conversion without repeating the flag.
   to configure threaded execution.
   `pcre.parallel_map(r"\w+", ["one", "two"], method="findall", flags=pcre.Flag.THREADS)`
   returns `[["one"], ["two"]]`. Use `configure_threads(enabled=True)` before
-  compiling a pattern to enable automatic threading for it. The threshold
+  compiling a pattern to enable automatic threading for it. A pattern
+  compiled with `Flag.NO_THREADS` raises
+  `RuntimeError` from `parallel_map()`. To scan inline, use a loop over
+  ordinary bound lookups such as `[pattern.search(item) for item in subjects]`.
+  Passing `Flag.THREADS` or `Flag.NO_THREADS` to `compile()` with an existing
+  pattern changes that wrapper's policy. The automatic threshold
   counts characters for text and bytes for buffer subjects. It accepts
   nonnegative integers and objects implementing `__index__`. A
   `parallel_map(max_workers=...)` override applies to that call. Its worker

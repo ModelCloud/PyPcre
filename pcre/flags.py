@@ -11,6 +11,13 @@ from enum import IntFlag
 
 
 class Flag(IntFlag):
+    """Bit flags for PCRE2 compilation and matching.
+
+    Use compile flags with ``pcre.compile(..., flags=...)`` and execution
+    options with ``Pattern.search(..., options=...)``. Aliases can share
+    numeric values with compile flags that have a different purpose.
+    """
+
     # Python only flags
     NO_UTF: int = 0x100000000
     """Python-only flag: Disable UTF defaults applied by the Python wrapper."""
@@ -23,11 +30,10 @@ class Flag(IntFlag):
     THREADS: int = 0x1000000000
     """Python-only flag: Opt in to the threaded execution backend for this pattern."""
     NO_THREADS: int = 0x2000000000
-    """Python-only flag: Force sequential execution even when threading is enabled."""
+    """Python-only flag: Disable parallel_map for this pattern."""
     COMPAT_UNICODE_ESCAPE: int = 0x4000000000
     """Python-only flag: Emulate re.escape semantics for \\u/\\U escapes in string patterns."""
 
-    """Bit flags accepted by the Python PCRE2 bindings."""
     ANCHORED: int = 0x80000000
     """Compile: Anchor matching to the supplied starting offset."""
     NO_UTF_CHECK: int = 0x40000000

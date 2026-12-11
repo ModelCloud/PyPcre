@@ -8,11 +8,13 @@ from __future__ import annotations
 import concurrent.futures
 import gc
 import importlib
+import re
 import threading
 import tracemalloc
 import weakref
 
 import pcre_ext_c
+import pytest
 
 import pcre
 from pcre import cache as cache_mod
@@ -148,6 +150,43 @@ def test_public_compile_shares_default_module_hot_entry() -> None:
     pcre.clear_cache()
     replacement = pcre.compile("compile-module-hot")
     assert replacement is not compiled
+
+
+@pytest.mark.parametrize(
+    "flags,mode",
+    [
+        (0, "auto"),
+        (pcre.Flag.MULTILINE, "auto"),
+        (re.I, "auto"),
+        (pcre.Flag.THREADS, "enabled"),
+    ],
+)
+def test_source_cache_ignores_mutated_wrapper_policy(flags, mode) -> None:
+    original = pcre.configure_threads()
+    try:
+        pcre.configure_threads(enabled=True)
+        source = "policy-local-cache"
+        compiled = pcre.compile(source, flags)
+        assert compiled.thread_mode == mode
+        compiled.disable_threads()
+
+        match = pcre.search(source, source, flags)
+        assert match.re is not compiled
+        assert match.re.thread_mode == mode
+        assert match.re._pattern is compiled._pattern
+        assert pcre.compile(source, flags) is match.re
+        assert compiled.thread_mode == "disabled"
+
+        match.re.disable_threads()
+        fresh = pcre.compile(source, flags)
+        assert fresh.thread_mode == mode
+        assert fresh is not match.re
+        assert pcre.parallel_map(
+            source, [source], method="findall", flags=flags
+        ) == [[source]]
+    finally:
+        pcre.configure_threads(enabled=original)
+        pcre.clear_cache()
 
 
 def test_cache_limit_zero_disables_all_high_level_helper_caches() -> None:

@@ -622,14 +622,20 @@ class Pattern:
         return self._thread_mode == _THREAD_MODE_ENABLED
 
     def enable_threads(self) -> None:
+        """Enable threaded mapping for this pattern."""
+
         with self._thread_mode_lock:
             self._thread_mode = _THREAD_MODE_ENABLED
 
     def disable_threads(self) -> None:
+        """Disable parallel_map for this pattern. Ordinary lookups remain available."""
+
         with self._thread_mode_lock:
             self._thread_mode = _THREAD_MODE_DISABLED
 
     def enable_auto_threads(self) -> None:
+        """Select the automatic size threshold for this pattern's maps."""
+
         with self._thread_mode_lock:
             self._thread_mode = _THREAD_MODE_AUTO
 
@@ -1598,7 +1604,7 @@ def _compile_default_snapshot(
     key = (pattern, jit, compat, thread_mode)
     limit = _DEFAULT_COMPILE_LOCAL.effective_limit
     compiled = cache.get(key) if limit else None
-    if compiled is not None:
+    if compiled is not None and compiled._thread_mode is thread_mode:
         return compiled
 
     adjusted_pattern = _apply_regex_compat(pattern, compat)
@@ -1632,7 +1638,7 @@ def _compile_flagged_builtin(
     key = (pattern, native_source_flags, bool(jit), bool(compat), thread_mode)
     limit = _DEFAULT_COMPILE_LOCAL.effective_limit
     compiled = cache.get(key) if limit else None
-    if compiled is None:
+    if compiled is None or compiled._thread_mode is not thread_mode:
         adjusted_pattern = _apply_regex_compat(pattern, compat, native_source_flags)
         effective_flags = _apply_default_unicode_flags(
             adjusted_pattern, native_source_flags
@@ -1653,8 +1659,19 @@ def _compile_flagged_builtin(
 
 
 def compile(pattern: Any, flags: FlagInput = 0) -> Pattern:
+    """Compile a text or bytes pattern with PCRE2.
+
+    Pass compile-time flags as integers, compatible stdlib flags, or an
+    iterable of those values. Use a bound lookup's ``options`` for match-time
+    options. Passing a compiled PyPcre pattern returns that wrapper.
+    ``Flag.THREADS`` and ``Flag.NO_THREADS`` update its threading policy.
+    """
+
+    no_flags = (
+        flags == 0 if type(flags) is int else isinstance(flags, int) and int(flags) == 0
+    )
     if (
-        flags == 0
+        no_flags
         and type(pattern) in (str, bytes)
         and cached_compile is _ORIGINAL_CACHED_COMPILE
     ):
@@ -1663,7 +1680,7 @@ def compile(pattern: Any, flags: FlagInput = 0) -> Pattern:
     default_jit, default_compat = _default_config_snapshot()
 
     # Fast path for the dominant shape: compile(pattern) with default flags.
-    if flags == 0:
+    if no_flags:
         if isinstance(pattern, Pattern):
             return pattern
 
@@ -1828,7 +1845,13 @@ def _cached_module_pattern(
     if cached is None:
         cached = lru_cache(maxsize=limit)(_module_pattern_uncached)
         _DEFAULT_COMPILE_LOCAL.module_lru = cached
-    return cached(pattern, jit, compat_regex, thread_mode)
+    compiled = cached(pattern, jit, compat_regex, thread_mode)
+    if compiled._thread_mode is not thread_mode:
+        # A caller changed the policy of a published wrapper. Refresh this
+        # helper cache and let the source cache supply a policy-local wrapper.
+        cached.cache_clear()
+        compiled = cached(pattern, jit, compat_regex, thread_mode)
+    return compiled
 
 
 def _clear_module_cache() -> None:
@@ -1858,6 +1881,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
         and hot[3] == _MODULE_CACHE_EPOCH
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
+        and hot[4]._thread_mode is hot[5]
     ):
         return hot[4]
     if (
@@ -1885,6 +1909,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
                 get_thread_default,
                 epoch,
                 compiled,
+                thread_mode,
             )
         return compiled
     return compile(pattern, flags=flags)
@@ -1906,6 +1931,7 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
         and hot[3] == _MODULE_CACHE_EPOCH
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
+        and hot[4]._thread_mode is hot[5]
     ):
         compiled = hot[4]
         fast_shape = (
@@ -1976,6 +2002,8 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
 
 
 def prefixmatch(pattern: Any, string: Any, flags: FlagInput = 0) -> Match | None:
+    """Match at the start of the subject. Return a Match or None."""
+
     return _module_lookup(pattern, string, flags, _MODULE_MATCH)
 
 
@@ -1983,24 +2011,34 @@ match = prefixmatch
 
 
 def search(pattern: Any, string: Any, flags: FlagInput = 0) -> Match | None:
+    """Find the first match in the subject. For bounds, use Pattern.search."""
+
     return _module_lookup(pattern, string, flags, _MODULE_SEARCH)
 
 
 def fullmatch(pattern: Any, string: Any, flags: FlagInput = 0) -> Match | None:
+    """Match the entire subject. Return a Match or None."""
+
     return _module_lookup(pattern, string, flags, _MODULE_FULLMATCH)
 
 
 def finditer(pattern: Any, string: Any, flags: FlagInput = 0) -> Iterable[Match]:
+    """Yield nonoverlapping matches as Match objects."""
+
     return _module_lookup(pattern, string, flags, _MODULE_FINDITER)
 
 
 def findall(pattern: Any, string: Any, flags: FlagInput = 0) -> List[Any]:
+    """Return nonoverlapping matches, shaped by the pattern's capture count."""
+
     return _module_lookup(pattern, string, flags, _MODULE_FINDALL)
 
 
 def split(
     pattern: Any, string: Any, maxsplit: Any = 0, flags: FlagInput = 0
 ) -> List[Any]:
+    """Split at matches and include captured delimiters. Zero maxsplit is unlimited."""
+
     compiled = _module_compile(pattern, flags)
     if (
         type(pattern) in (str, bytes)
@@ -2056,6 +2094,8 @@ def split(
 def sub(
     pattern: Any, repl: Any, string: Any, count: Any = 0, flags: FlagInput = 0
 ) -> Any:
+    """Replace matches using a template or callback. Zero count is unlimited."""
+
     compiled = _module_compile(pattern, flags)
     if (
         type(compiled) is Pattern
@@ -2073,6 +2113,8 @@ def subn(
     count: Any = 0,
     flags: FlagInput = 0,
 ) -> tuple[Any, int]:
+    """Return the replaced subject and the number of substitutions."""
+
     compiled = _module_compile(pattern, flags)
     literal_replace = getattr(compiled, "_literal_replace", None)
     if (
@@ -2117,6 +2159,8 @@ def subn(
 # add this function to bypass signatures unit test
 # re.template() is deprecated and removed since python 3.12
 def template(pattern, flags=0):
+    """Compile using the deprecated re.template compatibility entry point."""
+
     _warnings.warn(
         "The re.template() function is deprecated "
         "as it is an undocumented function "
