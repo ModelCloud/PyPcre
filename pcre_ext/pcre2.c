@@ -383,6 +383,25 @@ Match_repr(MatchObject *self)
     return PyUnicode_FromFormat("<Match span=(%zd, %zd) pattern=%R>", start, end, self->pattern->pattern);
 }
 
+static Py_ssize_t
+match_byte_to_index(const MatchObject *match, Py_ssize_t offset)
+{
+    const char *data = match->utf8_data;
+    if (match->group_zero_start < 0) {
+        return utf8_offset_to_index(data, offset);
+    }
+
+    /* The iterator already knows the character position of group zero.
+     * Count from that position, including captures in a lookbehind. */
+    Py_ssize_t start = match->ovector[0];
+    if (offset < start) {
+        return match->group_zero_start -
+               utf8_offset_to_index(data + offset, start - offset);
+    }
+    return match->group_zero_start +
+           utf8_offset_to_index(data + start, offset - start);
+}
+
 static int
 match_resolve_span(MatchObject *self,
                    Py_ssize_t index,
@@ -435,9 +454,8 @@ match_resolve_span(MatchObject *self,
         return 0;
     }
 
-    const char *data = self->utf8_data;
-    *start_out = utf8_offset_to_index(data, start);
-    *end_out = utf8_offset_to_index(data, end);
+    *start_out = match_byte_to_index(self, start);
+    *end_out = match_byte_to_index(self, end);
     return 0;
 }
 
@@ -3592,10 +3610,6 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
     int match_context_used_offset_limit = 0;
     pcre2_jit_stack *jit_stack = NULL;
     PCRE2_SIZE exec_length = (PCRE2_SIZE)subject_length_bytes;
-    /* The length actually handed to the call that produced the match.  It is
-     * exec_length for the JIT path and interpreter_length for the fullmatch
-     * end-anchor fallback. */
-    PCRE2_SIZE matched_exec_length = exec_length;
     int need_offset_limit = (offset_limit != (PCRE2_SIZE)subject_length_bytes);
 #if defined(PCRE2_USE_OFFSET_LIMIT)
     int use_offset_limit_option = need_offset_limit && offset_limit_option_enabled();
@@ -3643,6 +3657,8 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         }
     }
 
+    /* Capture the resolved length for lastindex replay. */
+    PCRE2_SIZE matched_exec_length = exec_length;
     if (attempt_jit) {
         jit_stack = jit_stack_cache_acquire();
         if (jit_stack == NULL) {
@@ -5720,11 +5736,11 @@ Pattern_finditer_fast(PatternObject *self, PyObject *const *args, Py_ssize_t nar
         return NULL;
     }
 
-    Py_ssize_t pos = PyLong_AsSsize_t(args[1]);
+    Py_ssize_t pos = PyNumber_AsSsize_t(args[1], PyExc_OverflowError);
     if (pos == (Py_ssize_t)-1 && PyErr_Occurred()) {
         return NULL;
     }
-    Py_ssize_t endpos = PyLong_AsSsize_t(args[2]);
+    Py_ssize_t endpos = PyNumber_AsSsize_t(args[2], PyExc_OverflowError);
     if (endpos == (Py_ssize_t)-1 && PyErr_Occurred()) {
         return NULL;
     }
@@ -6437,7 +6453,16 @@ static PyObject *module_jit_start_optimize_broken(PyObject *Py_UNUSED(module), P
 static void initialize_pcre2_version(void);
 
 
+static PyObject *
+module_snapshot_buffer(PyObject *Py_UNUSED(module), PyObject *subject)
+{
+    const char *data;
+    Py_ssize_t length;
+    return buffer_bytes_from_object(subject, &data, &length);
+}
+
 static PyMethodDef module_methods[] = {
+    {"_snapshot_buffer", module_snapshot_buffer, METH_O, NULL},
     {"compile", (PyCFunction)module_compile, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Compile a pattern into a PCRE2 Pattern object." )},
     {"match", (PyCFunction)module_match, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Match a pattern against the beginning of a string." )},
     {"search", (PyCFunction)module_search, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Search a string for a pattern." )},

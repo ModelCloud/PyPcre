@@ -67,10 +67,10 @@ buffer_bytes_from_object(PyObject *obj, const char **data_out, Py_ssize_t *lengt
     }
 
     Py_buffer *buffer = PyMemoryView_GET_BUFFER(view);
-    if (buffer->itemsize != 1 || !PyBuffer_IsContiguous(buffer, 'C')) {
+    if (!PyBuffer_IsContiguous(buffer, 'C')) {
         Py_DECREF(view);
         PyErr_SetString(PyExc_TypeError,
-                        "subject buffer must be a contiguous sequence of single-byte items");
+                        "buffer must be C-contiguous");
         return NULL;
     }
 
