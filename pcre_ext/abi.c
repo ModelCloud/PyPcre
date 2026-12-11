@@ -306,9 +306,13 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
         }
         return NULL;
     }
-    code = pcre2_compile((PCRE2_SPTR)pattern, length,
-                         options | PCRE2_UTF | PCRE2_UCP, &error_code,
-                         &error_offset, NULL);
+    int jit_available = jit_host_available();
+    uint32_t compile_options = options | PCRE2_UTF | PCRE2_UCP;
+    if (jit_available && jit_start_optimize_broken()) {
+        compile_options |= PCRE2_NO_START_OPTIMIZE;
+    }
+    code = pcre2_compile((PCRE2_SPTR)pattern, length, compile_options,
+                         &error_code, &error_offset, NULL);
     if (code == NULL) {
         if (errbuf && errcap) {
             char detail[256];
@@ -318,8 +322,11 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
         }
         return NULL;
     }
-    if (jit_host_available()) {
-        jit = pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0;
+    if (jit_available) {
+        PCRE2_SIZE jit_size = 0;
+        jit = pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0 &&
+              pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size) == 0 &&
+              jit_size > 0;
     } else {
         jit_warn_unavailable();
     }

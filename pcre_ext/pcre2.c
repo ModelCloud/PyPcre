@@ -48,7 +48,6 @@ static ATOMIC_VAR(int) jit_start_optimize_broken_state = ATOMIC_VAR_INIT(-1);
 
 static void detect_offset_limit_support(void);
 static int jit_anchor_fixup_needed(void);
-static int jit_start_optimize_broken(void);
 
 static int
 coerce_uint32_argument(PyObject *value, const char *name, uint32_t *out)
@@ -6044,7 +6043,9 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
         int jit_rc = pcre2_jit_compile(code, PCRE2_JIT_COMPLETE);
         jit_guard_release();
         if (jit_rc == 0) {
-            pattern_jit_set(pattern, 1);
+            PCRE2_SIZE jit_size = 0;
+            (void)pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size);
+            pattern_jit_set(pattern, jit_size > 0);
         } else if (!jit_explicit && jit_rc == PCRE2_ERROR_JIT_BADOPTION) {
             pattern_jit_set(pattern, 0);
 #ifdef PCRE2_ERROR_JIT_UNSUPPORTED
@@ -6638,7 +6639,7 @@ jit_anchor_fixup_needed(void)
     return needed;
 }
 
-static int
+int
 jit_start_optimize_broken(void)
 {
     if (!jit_host_available()) {
@@ -6655,8 +6656,7 @@ jit_start_optimize_broken(void)
      * atom followed by a literal and a bounded class: for 0?a[b ]{0,2} on
      * " ab ", pcre2_jit_match returns NOMATCH while pcre2_match returns
      * (1, 4).  Compiling with PCRE2_NO_START_OPTIMIZE restores correctness.
-     * Probe the loaded runtime once; when broken, Pattern_create injects
-     * PCRE2_NO_START_OPTIMIZE into JIT-compiled patterns.
+     * Probe the loaded runtime once so both compilers can apply the fix.
      */
     int broken = 0;
     int error_code = 0;

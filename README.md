@@ -358,7 +358,9 @@ the conversion without repeating the flag.
   `Flag.NO_JIT` let you override that per pattern. When JIT is unavailable,
   default compilation falls back to interpreted matching and emits one warning
   per process on the first fallback. An explicit `Flag.JIT` request raises
-  `PcreError` if the host cannot provide JIT.
+  `PcreError` if the host cannot provide JIT. On a JIT-capable host,
+  the PCRE2 inline directive `(*NO_JIT)` takes precedence over
+  `Flag.JIT` and the resulting pattern reports `.jit == False`.
 - 🧹 `pcre.set_cache_limit()`, `pcre.get_cache_limit()`, and `pcre.clear_cache()`
   control every high-level compile/template helper cache in the active context.
   A zero limit disables them, and `None` uses a 256-entry hard safety ceiling

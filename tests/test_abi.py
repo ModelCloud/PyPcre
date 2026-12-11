@@ -332,3 +332,31 @@ def test_abi_independent_pull_iterators_share_a_pattern():
             list(pool.map(scan, range(100, 108)))
     finally:
         api.free(pattern)
+
+
+def test_abi_jit_start_optimization_preserves_matches():
+    api = _api()
+    source = b"0?a[b ]{0,2}"
+    subject = b" ab "
+    error = ctypes.create_string_buffer(256)
+    pattern = api.compile(source, len(source), 0, error, len(error))
+    assert pattern, error.value
+    try:
+        offset = ctypes.c_size_t()
+        start = ctypes.c_size_t()
+        end = ctypes.c_size_t()
+        assert api.next_match(
+            pattern, subject, len(subject), ctypes.byref(offset),
+            ctypes.byref(start), ctypes.byref(end)
+        ) == 1
+        assert (start.value, end.value) == (1, 4)
+
+        iterator = api.iterator_create(pattern, subject, len(subject))
+        assert iterator
+        try:
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+            assert (start.value, end.value) == (1, 4)
+        finally:
+            api.iterator_free(iterator)
+    finally:
+        api.free(pattern)
