@@ -216,6 +216,9 @@ provides built wheels as workflow artifacts. Its Linux x86_64 and macOS wheels
 include a pinned PCRE2 library. See [Building](https://github.com/ModelCloud/PyPcre#building)
 for manual build details.
 
+Run the Release workflow manually with `upload_pypi=false` to build and test
+the source distribution and download it as a workflow artifact.
+
 ## Platform Support (Validated) ✅
 
 `Linux`, `macOS`, `Windows`, `WSL`, `FreeBSD`
