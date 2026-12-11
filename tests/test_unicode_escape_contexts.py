@@ -112,3 +112,22 @@ def test_unicode_separators_terminate_comments_when_options_imply_utf(separator)
     compiled = pcre.compile(source, flags)
     assert compiled.pattern == expected
     assert compiled.fullmatch("A")
+
+
+@pytest.mark.parametrize(
+    ("source", "rewritten", "subject"),
+    [
+        (r"(?xxx)[ ]#\u0041]", r"(?xxx)[ ]#\x{0041}]", "A"),
+        (
+            r"(?x:(?xxx:[ ]#\u0041])(?-x:#\u0042))",
+            r"(?x:(?xxx:[ ]#\x{0041}])(?-x:#\x{0042}))",
+            "A#B",
+        ),
+        (r"(?xxx-x)[ ]#\u0041", r"(?xxx-x)[ ]#\x{0041}", " #A"),
+        (r"(?xxx)(?x)[ ]# \u0041]", r"(?xxx)(?x)[ ]# \u0041]", " "),
+    ],
+)
+def test_repeated_extended_options_apply_within_one_scope(source, rewritten, subject):
+    compiled = pcre.compile(source, pcre.Flag.COMPAT_UNICODE_ESCAPE)
+    assert compiled.pattern == rewritten
+    assert compiled.fullmatch(subject)

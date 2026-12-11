@@ -2130,6 +2130,8 @@ def template(pattern, flags=0):
         # re.TEMPLATE is a compatibility no-op, and its bit can overlap a
         # different PCRE2 option when combined with native flags.
         return compile(pattern, flags)
+    if isinstance(flags, Iterable) and not isinstance(flags, (int, str, bytes, bytearray)):
+        return compile(pattern, flags)
     return compile(pattern, flags | RE_TEMPLATE)
 
 

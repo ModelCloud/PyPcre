@@ -85,3 +85,12 @@ def test_template_warns_on_every_call():
         pcre_module.template("a")
     assert len(caught) == 2
     assert all(item.category is DeprecationWarning for item in caught)
+
+
+@pytest.mark.parametrize("container", [list, tuple, iter])
+def test_template_accepts_iterable_flags(container):
+    flags = container([Flag.CASELESS, re.MULTILINE])
+
+    with pytest.warns(DeprecationWarning, match="deprecated"):
+        compiled = pcre_module.template("^A$", flags)
+    assert compiled.findall("before\na\nafter") == ["a"]
