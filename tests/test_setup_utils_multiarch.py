@@ -89,3 +89,25 @@ def test_release_flags_target_the_portable_cpu_baseline(monkeypatch):
     setup_utils.augment_compile_flags(flags)
     assert "-O3" in flags
     assert all("native" not in flag for flag in flags)
+
+
+def test_pkg_config_uses_selected_tool_for_flags_and_variables(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("PKG_CONFIG", "target-pkg-config --static")
+    monkeypatch.setattr(setup_utils.shutil, "which", lambda _: None)
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        if "--cflags" in command:
+            return SimpleNamespace(stdout='-I"/target/include path"\n')
+        return SimpleNamespace(stdout="/target/lib path\n")
+
+    monkeypatch.setattr(setup_utils.subprocess, "run", run)
+    assert setup_utils.run_pkg_config("--cflags") == ["-I/target/include path"]
+    assert setup_utils._run_pkg_config_var("--variable=libdir") == "/target/lib path"
+    assert commands == [
+        ["target-pkg-config", "--static", "--cflags", "libpcre2-8"],
+        ["target-pkg-config", "--static", "--variable=libdir", "libpcre2-8"],
+    ]
