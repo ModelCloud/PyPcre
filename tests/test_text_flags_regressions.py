@@ -149,3 +149,31 @@ def test_flag_discovery_stops_at_a_real_token_or_scoped_group(pattern, subject):
     compiled = pcre.compile(pattern)
     assert not compiled.flags & pcre.I
     assert compiled.fullmatch(subject)
+
+
+@pytest.mark.parametrize(
+    ("source", "subject"),
+    [("a # comment", "a"), (b"a # comment", b"a")],
+)
+def test_external_extended_more_reports_implied_extended_mode(source, subject):
+    compiled = pcre.compile(source, pcre.Flag.EXTENDED_MORE)
+    inline = b"(?xx)" if isinstance(source, bytes) else "(?xx)"
+    assert compiled.flags == pcre.compile(inline + source).flags
+    assert compiled.flags & pcre.Flag.EXTENDED
+    assert compiled.fullmatch(subject)
+
+
+@pytest.mark.parametrize("source", ["(*NO_START_OPT)a", "(*UTF)(*CRLF)(*NO_START_OPT)a"])
+def test_jit_preserves_an_explicit_no_start_opt_directive(source):
+    flags = pcre.Flag
+    try:
+        pcre.compile("jit-probe", flags.JIT)
+    except pcre.PcreErrorJitBadoption:
+        pytest.skip("The linked PCRE2 is unavailable for JIT matching")
+    interpreted = pcre.compile(source, flags.NO_JIT)
+    compiled = pcre.compile(source, flags.JIT)
+    assert compiled.jit
+    assert interpreted.flags & flags.NO_START_OPTIMIZE
+    assert compiled.flags & flags.NO_START_OPTIMIZE
+    assert compiled.fullmatch("a")
+    assert not pcre.compile("a", flags.JIT).flags & flags.NO_START_OPTIMIZE
