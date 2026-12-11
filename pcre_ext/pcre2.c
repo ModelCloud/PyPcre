@@ -2710,6 +2710,55 @@ FindIter_iter(PyObject *self)
     return self;
 }
 
+/* Leave both cache slots available until this iterator actually needs them. */
+static int
+finditer_prepare_match_state(FindIterObject *self)
+{
+    self->match_data = match_data_cache_acquire(self->pattern);
+    if (self->match_data == NULL) {
+        if (!PyErr_Occurred()) {
+            PyErr_NoMemory();
+        }
+        return -1;
+    }
+
+    int use_jit = use_direct_jit(self->pattern, self->base_options);
+    int use_offset_limit = self->has_endpos &&
+        self->resolved_end_byte != self->subject_length_bytes &&
+        offset_limit_option_enabled();
+    if (use_jit || use_offset_limit || match_limits_custom(self->match_limits)) {
+        self->match_context = pcre2_match_context_create(NULL);
+        if (self->match_context == NULL) {
+            PyErr_NoMemory();
+            return -1;
+        }
+        match_limits_apply(self->match_context, self->match_limits);
+    }
+
+#if defined(PCRE2_USE_OFFSET_LIMIT)
+    if (use_offset_limit) {
+        int rc = pcre2_set_offset_limit(self->match_context, (PCRE2_SIZE)self->resolved_end_byte);
+        if (rc < 0) {
+            raise_pcre_error("set_offset_limit", rc, 0);
+            return -1;
+        }
+        self->base_options |= PCRE2_USE_OFFSET_LIMIT;
+    }
+#endif
+
+    if (use_jit) {
+        self->jit_stack = jit_stack_cache_acquire(&self->jit_stack_limits);
+        if (self->jit_stack == NULL) {
+            if (!PyErr_Occurred()) {
+                PyErr_NoMemory();
+            }
+            return -1;
+        }
+        pcre2_jit_stack_assign(self->match_context, NULL, self->jit_stack);
+    }
+    return 0;
+}
+
 static PyObject *
 FindIter_iternext_unlocked(FindIterObject *self)
 {
@@ -2727,6 +2776,10 @@ retry:
     }
 
     if (self->current_byte > self->subject_length_bytes) {
+        goto exhausted;
+    }
+
+    if (self->match_data == NULL && finditer_prepare_match_state(self) < 0) {
         goto exhausted;
     }
 
@@ -3122,10 +3175,6 @@ Pattern_create_finditer(PatternObject *pattern,
         return NULL;
     }
 
-    pcre2_match_context *match_context = NULL;
-    pcre2_jit_stack *jit_stack = NULL;
-    JitStackLimits jit_stack_limits;
-
     iter->pattern = NULL;
     iter->subject = NULL;
     iter->subject_is_bytes = 0;
@@ -3290,68 +3339,7 @@ Pattern_create_finditer(PatternObject *pattern,
     iter->index_to_byte_cached_index = pos;
     iter->index_to_byte_cached_byte = current_byte;
 
-    iter->match_data = match_data_cache_acquire(pattern);
-    if (iter->match_data == NULL) {
-        PyErr_NoMemory();
-        goto error;
-    }
-
-    int pattern_jit_enabled = use_direct_jit(pattern, options);
-    int need_offset_limit = (has_endpos && resolved_end_byte != iter->subject_length_bytes);
-    int use_offset_limit = need_offset_limit && offset_limit_option_enabled();
-
-    if (pattern_jit_enabled || use_offset_limit) {
-        match_context = pcre2_match_context_create(NULL);
-        if (match_context == NULL) {
-            PyErr_NoMemory();
-            goto error;
-        }
-    }
-
-#if defined(PCRE2_USE_OFFSET_LIMIT)
-    if (use_offset_limit) {
-        int ctx_rc = pcre2_set_offset_limit(match_context, (PCRE2_SIZE)resolved_end_byte);
-        if (ctx_rc < 0) {
-            pcre2_match_context_free(match_context);
-            match_context = NULL;
-            raise_pcre_error("set_offset_limit", ctx_rc, 0);
-            goto error;
-        }
-        iter->base_options |= PCRE2_USE_OFFSET_LIMIT;
-    }
-#endif
-
-    if (pattern_jit_enabled) {
-        if (match_context == NULL) {
-            match_context = pcre2_match_context_create(NULL);
-            if (match_context == NULL) {
-                PyErr_NoMemory();
-                goto error;
-            }
-        }
-        jit_stack = jit_stack_cache_acquire(&jit_stack_limits);
-        if (jit_stack == NULL) {
-            PyErr_NoMemory();
-            goto error;
-        }
-        pcre2_jit_stack_assign(match_context, NULL, jit_stack);
-    }
-
     iter->match_limits = match_limits_read();
-    if (match_context == NULL && match_limits_custom(iter->match_limits)) {
-        match_context = pcre2_match_context_create(NULL);
-        if (match_context == NULL) {
-            PyErr_NoMemory();
-            goto error;
-        }
-    }
-    match_limits_apply(match_context, iter->match_limits);
-
-    iter->match_context = match_context;
-    iter->jit_stack = jit_stack;
-    if (jit_stack != NULL) {
-        iter->jit_stack_limits = jit_stack_limits;
-    }
     /*
      * The UTF-8 validity of the subject has already been established either by
      * Python (str) or by ensure_valid_utf8_for_bytes_subject (bytes/buffer+UTF).
@@ -3367,19 +3355,6 @@ Pattern_create_finditer(PatternObject *pattern,
     return (PyObject *)iter;
 
 error:
-    if (jit_stack != NULL) {
-        jit_stack_cache_release(jit_stack, &jit_stack_limits);
-    }
-    if (match_context != NULL) {
-        pcre2_match_context_free(match_context);
-    }
-    if (iter->match_data != NULL) {
-        match_data_cache_release(iter->match_data);
-    }
-    if (iter->match_context != NULL) {
-        pcre2_match_context_free(iter->match_context);
-        iter->match_context = NULL;
-    }
     Py_XDECREF(iter->public_pattern);
     Py_XDECREF(iter->utf8_owner);
     Py_XDECREF(iter->subject);

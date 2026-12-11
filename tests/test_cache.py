@@ -752,6 +752,44 @@ def test_unused_thread_cache_inspection_and_clear_do_not_create_state():
 
 
 @pytest.mark.parametrize("global_cache", ["0", "1"])
+@pytest.mark.parametrize("jit", [False, True], ids=["interpreted", "jit"])
+def test_unstarted_finditer_leaves_warm_match_state_available(global_cache, jit, request):
+    if jit:
+        request.getfixturevalue("require_jit_backend")
+    result = _run_cache_script(
+        textwrap.dedent(
+            f"""
+            import json
+
+            import pcre
+            import pcre_ext_c as raw
+
+            pattern = pcre.compile(rb"(?P<id>[0-9]+)", pcre.Flag.JIT if {jit!r} else pcre.Flag.NO_JIT)
+
+            def slot_counts():
+                return raw.get_match_data_cache_count(), raw.get_jit_stack_cache_count()
+
+            assert pattern.search(b"record0").group("id") == b"0"
+            warm = (1, int({jit!r}))
+            assert slot_counts() == warm
+            pending = [pattern.finditer(b"record1") for _ in range(16)]
+            assert slot_counts() == warm
+
+            active = pending.pop()
+            assert next(active).group("id") == b"1"
+            assert slot_counts() == (0, 0)
+            assert list(active) == []
+            assert slot_counts() == warm
+            del pending
+            print(json.dumps(slot_counts()))
+            """
+        ),
+        env_overrides={"PYPCRE_CACHE_PATTERN_GLOBAL": global_cache},
+    )
+    assert result == [1, int(jit)]
+
+
+@pytest.mark.parametrize("global_cache", ["0", "1"])
 def test_jit_stack_release_respects_current_limits(global_cache):
     result = _run_cache_script(
         textwrap.dedent(
