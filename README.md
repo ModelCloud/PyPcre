@@ -375,7 +375,9 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
   and `.groups`, while `Match` objects surface the familiar `.re`, `.string`,
   `.pos`, `.endpos`, `.lastindex`, `.lastgroup`, `.regs`, and `.expand()` API.
   Capture accessors accept group names and numbers, including objects with
-  `__index__`.
+  `__index__`. For patterns using PCRE2's early-success verb `(*ACCEPT)`,
+  `.lastindex` and `.lastgroup` are best-effort. Captured values and spans
+  still reflect the match.
   Shallow and deep copies of a compiled pattern share its native program
   and preserve an independent threading policy.
 - Substitution helpers enforce the same type rules as the standard library
