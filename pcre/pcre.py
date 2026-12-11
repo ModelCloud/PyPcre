@@ -107,6 +107,7 @@ _ATTACH_MATCH = getattr(_pcre2, "_attach_match", None)
 _RAW_MATCH_TYPE = getattr(_pcre2, "Match", None)
 
 FlagInput = int | _std_re.RegexFlag | Iterable[int | _std_re.RegexFlag]
+_DEFAULT_FLAGS = 0
 
 _DEFAULT_JIT = True
 _DEFAULT_COMPAT_REGEX = False
@@ -1667,9 +1668,7 @@ def compile(pattern: Any, flags: FlagInput = 0) -> Pattern:
     ``Flag.THREADS`` and ``Flag.NO_THREADS`` update its threading policy.
     """
 
-    no_flags = (
-        flags == 0 if type(flags) is int else isinstance(flags, int) and int(flags) == 0
-    )
+    no_flags = flags is _DEFAULT_FLAGS or (isinstance(flags, int) and int(flags) == 0)
     if (
         no_flags
         and type(pattern) in (str, bytes)
@@ -1873,22 +1872,18 @@ _cached_module_pattern.cache_clear = _clear_module_cache  # type: ignore[attr-de
 def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
     state = _DEFAULT_COMPILE_LOCAL
     hot = getattr(state, "module_hot", None)
+    no_flags = flags is _DEFAULT_FLAGS or (type(flags) in (int, Flag) and flags == 0)
     if (
         hot is not None
         and pattern is hot[0]
-        and (type(flags) is int or type(flags) is Flag)
-        and flags == 0
+        and no_flags
         and hot[3] == _MODULE_CACHE_EPOCH
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
         and hot[4]._thread_mode is hot[5]
     ):
         return hot[4]
-    if (
-        (type(pattern) is str or type(pattern) is bytes)
-        and (type(flags) is int or type(flags) is Flag)
-        and flags == 0
-    ):
+    if no_flags and (type(pattern) is str or type(pattern) is bytes):
         epoch = _MODULE_CACHE_EPOCH
         config = _DEFAULT_CONFIG
         thread_default = get_thread_default()
@@ -1922,12 +1917,12 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
     state = _DEFAULT_COMPILE_LOCAL
     hot = getattr(state, "module_hot", None)
     fast_shape = False
+    no_flags = flags is _DEFAULT_FLAGS or (type(flags) in (int, Flag) and flags == 0)
     if (
         _module_compile is _ORIGINAL_MODULE_COMPILE
         and hot is not None
         and pattern is hot[0]
-        and (type(flags) is int or type(flags) is Flag)
-        and flags == 0
+        and no_flags
         and hot[3] == _MODULE_CACHE_EPOCH
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
@@ -1945,8 +1940,7 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
             type(compiled) is Pattern
             and type(compiled._pattern) is _C_PATTERN_TYPE
             and type(pattern) in (str, bytes)
-            and (type(flags) is int or type(flags) is Flag)
-            and flags == 0
+            and no_flags
             and type(string) in (str, bytes)
         )
     if fast_shape:
