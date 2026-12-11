@@ -109,7 +109,21 @@ jobs:
           pip install uv
           uv pip install build "setuptools>=77.0.1,<83" twine packaging cmake wheel ninja -U --system
 
+      - name: Compile Linux wheel
+        if: runner.os == 'Linux'
+        env:
+          PYTHON_SELECTOR: ${{ matrix.py }}
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_ENVIRONMENT_LINUX: RELEASE_MODE=1 PYPCRE_BUILD_FROM_SOURCE=1
+          CIBW_BEFORE_ALL_LINUX: git config --global --add safe.directory '/project/*'
+          CIBW_TEST_COMMAND: python -I -c "import pcre; assert pcre.search('abc', 'abc')"
+        run: |
+          uv pip install cibuildwheel==3.4.1 --system
+          export CIBW_BUILD="cp${PYTHON_SELECTOR//./}-manylinux_x86_64"
+          python -m cibuildwheel --output-dir dist
+
       - name: Compile
+        if: runner.os != 'Linux'
         run: |
           python -V
           python -m build -w --no-isolation
@@ -122,6 +136,7 @@ jobs:
           echo "WHL_NAME=$whl" >> $GITHUB_ENV
           twine check dist/$whl
           uv pip install dist/* --system
+          python -I -c "import pcre; assert pcre.search('abc', 'abc')"
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7

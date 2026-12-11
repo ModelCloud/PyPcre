@@ -939,7 +939,10 @@ def _augment_compile_flags(flags: list[str]) -> None:
     if _is_windows_platform():
         return
 
-    disable_native = _is_truthy_env("PYPCRE_DISABLE_NATIVE_FLAGS")
+    disable_native = (
+        _is_truthy_env("RELEASE_MODE") or
+        _is_truthy_env("PYPCRE_DISABLE_NATIVE_FLAGS")
+    )
     compiler = _get_test_compiler()
     if not disable_native and _should_disable_native_flags_for_macos(compiler):
         # Apple universal builds (arm64 + x86_64) and arm64-only builds reject x86 specific flags.
@@ -1089,6 +1092,16 @@ def _binary_matches_host(path: Path) -> bool:
             magic = handle.read(4)
     except OSError:
         return True
+    if sys.platform == "darwin" and (magic in _MACHO_MAGIC_BYTES or magic == b"!<ar"):
+        slices = _run_command(["lipo", "-archs", str(path)])
+        if slices:
+            requested = set(_extract_macos_architectures(shlex.split(os.environ.get("ARCHFLAGS", ""))))
+            if not requested:
+                machine = platform.machine()
+                requested = {"arm64" if machine == "aarch64" else machine}
+            if not requested.issubset(slices.split()):
+                print(f"Skipping lib (requires {', '.join(sorted(requested))}; found {slices}): {path}")
+                return False
     if magic.startswith(b"\x7fELF"):
         bits = _elf_class_bits(path)
     elif magic in _MACHO_MAGIC_BYTES:

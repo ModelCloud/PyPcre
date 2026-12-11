@@ -8,10 +8,12 @@ from __future__ import annotations
 import os
 import platform
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
 from setuptools import Extension, setup
+from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.command.build_ext import build_ext
 
 
@@ -163,6 +165,7 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
     extend_env_paths(include_dirs, "PYPCRE_INCLUDE_DIR")
     extend_env_paths(library_dirs, "PYPCRE_LIBRARY_DIR")
 
+    explicit_library_files: list[str] = []
     env_lib_path = os.environ.get("PYPCRE_LIBRARY_PATH")
     if env_lib_path:
         for raw_path in env_lib_path.split(os.pathsep):
@@ -172,6 +175,7 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
             path = Path(candidate)
             if path.is_file() or any(candidate.endswith(ext) for ext in LIB_EXTENSIONS):
                 extend_unique(library_files, str(path))
+                extend_unique(explicit_library_files, str(path))
                 parent = str(path.parent)
                 if parent:
                     extend_unique(library_dirs, parent)
@@ -199,6 +203,9 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
     library_dirs = filter_incompatible_multiarch(library_dirs)
     library_files = filter_incompatible_multiarch(library_files)
+    for path in explicit_library_files:
+        if path not in library_files:
+            raise RuntimeError(f"Explicit PCRE2 library has an incompatible Python target: {path}")
 
     env_cflags = os.environ.get("PYPCRE_CFLAGS")
     if env_cflags:
@@ -319,6 +326,27 @@ class PyPcreBuildExt(build_ext):
         super().build_extensions()
 
 
+class PyPcreWheel(bdist_wheel):
+    def get_tag(self):
+        python, abi, platform_tag = super().get_tag()
+        if sys.platform != "darwin":
+            return python, abi, platform_tag
+        # Universal Python can build a single-architecture extension.
+        # Derive this wheel's platform from the extension that will ship.
+        extensions = list(Path(self.bdist_dir).rglob("pcre_ext_c*.so"))
+        if len(extensions) != 1:
+            raise RuntimeError("Expected one native extension in the macOS wheel")
+        slices = set(subprocess.check_output(["lipo", "-archs", str(extensions[0])], text=True).split())
+        if slices == {"arm64", "x86_64"}:
+            architecture = "universal2"
+        elif len(slices) == 1:
+            architecture = slices.pop()
+        else:
+            raise RuntimeError(f"Unsupported macOS wheel architecture slices: {sorted(slices)}")
+        prefix = platform_tag.split("_", 3)[:3]
+        return python, abi, "_".join([*prefix, architecture])
+
+
 EXTENSION = Extension(
     name="pcre_ext_c",
     sources=MODULE_SOURCES,
@@ -331,5 +359,5 @@ setup(
     packages=["pcre"],
     package_data={"pcre": ["include/pypcre_abi.h"]},
     ext_modules=[EXTENSION],
-    cmdclass={"build_ext": PyPcreBuildExt},
+    cmdclass={"build_ext": PyPcreBuildExt, "bdist_wheel": PyPcreWheel},
 )
