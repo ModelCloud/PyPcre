@@ -439,7 +439,9 @@ the conversion without repeating the flag.
   fallback. JIT uses its own stack limit. A match exceeding an applicable
   limit raises `PcreError`. A value of `0` restores the PCRE2 build default. PCRE2
   counts the match limit per start position, so a search over `n` characters
-  can still take up to `n × match_limit` steps.
+  can still take up to `n × match_limit` steps. Each `finditer()` iterator
+  keeps the limits in effect at creation. Configuration updates apply to
+  subsequent matching calls and newly created iterators.
 - 🧵 `pcre.configure_threads()`, `pcre.configure_thread_pool()`,
   `shutdown_thread_pool()`, `Flag.THREADS`, and `Flag.NO_THREADS` are available
   to configure threaded execution.
