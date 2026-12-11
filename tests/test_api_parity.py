@@ -408,6 +408,54 @@ def test_match_out_of_range_capture_selectors_raise_index_error():
             match.group(capture)
 
 
+@pytest.mark.parametrize("encode", [str, str.encode])
+def test_match_group_keys_use_pattern_mapping_equality(encode, empty_match_flags):
+    class Name(str):
+        def __hash__(self):
+            return hash(self.casefold())
+
+        def __eq__(self, other):
+            if not isinstance(other, str):
+                return NotImplemented
+            return self.casefold() == other.casefold()
+
+    key = Name("OPTIONAL")
+    source = encode(r"a(?P<optional>b)?")
+    pattern = pcre.compile(source, empty_match_flags)
+    assert pattern.groupindex[key] == 1
+
+    for subject in (encode("a"), encode("ab")):
+        expected = re.fullmatch(source, subject)
+        match = pattern.fullmatch(subject)
+        assert match[key] == expected[key]
+        assert match.group(key) == expected.group(key)
+        assert match.start(key) == expected.start(key)
+        assert match.end(key) == expected.end(key)
+        assert match.span(key) == expected.span(key)
+
+    duplicate = pcre.compile(
+        encode(r"(?J)(?<optional>a)|(?<optional>b)|c"),
+        empty_match_flags,
+    )
+    assert duplicate.fullmatch(encode("b"))[key] == encode("b")
+    assert duplicate.fullmatch(encode("c"))[key] is None
+
+
+@pytest.mark.parametrize("encode", [str, str.encode])
+def test_branch_reset_duplicate_names_follow_occurrence_order(encode, empty_match_flags):
+    pattern = pcre.compile(
+        encode(r"(?J)(?|(x)(?<name>a)|(?<name>b))"), empty_match_flags
+    )
+    subject = encode("xa")
+    match = pattern.fullmatch(subject)
+    assert match.groups() == (encode("x"), encode("a"))
+    assert match["name"] == encode("a")
+    assert match.span("name") == (1, 2)
+    assert match.groupdict() == {"name": encode("a")}
+    template = encode(r"\g<name>")
+    assert match.expand(template) == pattern.sub(template, subject) == encode("a")
+
+
 def test_match_attributes_bytes():
     pattern = pcre.compile(br"(a)(b)")
     match = pattern.search(b"zzabzz", pos=2)
@@ -658,6 +706,34 @@ def test_bytes_callback_accepts_buffer_replacement_and_snapshots_subject():
 
     assert pcre.subn(b"a", replacement, subject) == (b"_ b _", 2)
     assert subject == b"a X a"
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+@pytest.mark.parametrize("method", ["callback", "sub", "subn", "expand"])
+def test_binary_replacement_reads_one_export(method):
+    class Replacement:
+        def __init__(self):
+            self.requests = 0
+
+        def __buffer__(self, flags):
+            self.requests += 1
+            return memoryview(rb"\g<0>X" if self.requests == 1 else b"?")
+
+    replacement = Replacement()
+    pattern = pcre.compile(rb"a(?P<optional>b)?")
+    if method == "callback":
+        def callback(match):
+            assert match["optional"] is None
+            return replacement
+
+        assert pattern.subn(callback, b"a") == (rb"\g<0>X", 1)
+    elif method == "expand":
+        assert pattern.fullmatch(b"a").expand(replacement) == b"aX"
+    elif method == "sub":
+        assert pattern.sub(replacement, b"a") == b"aX"
+    else:
+        assert pattern.subn(replacement, b"a") == (b"aX", 1)
+    assert replacement.requests == 1
 
 
 @pytest.mark.parametrize("subject_type", [str, bytes])
