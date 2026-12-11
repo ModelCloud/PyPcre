@@ -81,6 +81,45 @@ def test_error_code_property_returns_none_for_unknown_code():
     assert exc.error_code is None
 
 
+def test_error_code_is_none_for_python_replacement_error():
+    with pytest.raises(pcre.PcreError, match="invalid group reference") as info:
+        pcre.sub(r"(a)", r"\2", "a")
+
+    assert type(info.value) is pcre.PcreError
+    assert info.value.error_code is None
+
+
+def test_legacy_recursion_limit_exception_alias_catches_depth_limit():
+    assert BACKEND.PcreErrorRecursionlimit is BACKEND.PcreErrorDepthlimit
+    assert pcre.PyErrorRecursionlimit is pcre.PcreErrorDepthlimit
+    assert pcre.ERRORS_BY_MACRO["PCRE2_ERROR_RECURSIONLIMIT"] is pcre.PcreErrorDepthlimit
+    assert pcre.ERRORS_BY_CODE[pcre.PcreErrorCode.DEPTHLIMIT] == [pcre.PcreErrorDepthlimit]
+
+    old_depth_limit = pcre.configure_match_limits()["depth_limit"]
+    try:
+        pcre.configure_match_limits(depth_limit=1)
+        with pytest.raises(pcre.PcreErrorRecursionlimit) as info:
+            pcre.compile("(a)", pcre.Flag.NO_JIT).search("a")
+        assert info.value.macro == "PCRE2_ERROR_DEPTHLIMIT"
+        assert info.value.error_code is pcre.PcreErrorCode.DEPTHLIMIT
+    finally:
+        pcre.configure_match_limits(depth_limit=old_depth_limit)
+
+
+@pytest.mark.parametrize(
+    "pattern,flags,expected_offset",
+    [
+        ("é(", pcre.NOFLAG, 3),
+        (r"\U0001F600(", pcre.Flag.COMPAT_UNICODE_ESCAPE, 13),
+    ],
+)
+def test_compile_error_offset_counts_engine_pattern_bytes(pattern, flags, expected_offset):
+    with pytest.raises(pcre.PcreErrorMissingClosingParenthesis) as info:
+        pcre.compile(pattern, flags)
+
+    assert info.value.offset == expected_offset
+
+
 def test_substitution_with_invalid_numeric_group_reference_raises():
     # Regression test: patterns that only expose numeric group names through
     # DUPNAMES should still reject ``\1`` substitutions when no real capture

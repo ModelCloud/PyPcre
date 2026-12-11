@@ -233,15 +233,17 @@ def _register(macro: str, code: int, camel: str) -> None:
     exc_type = getattr(_backend, class_name, None) if _backend is not None else None
     if exc_type is None:
         exc_type = type(f"PyError{camel}", (_BasePcreError,), {})
-    exc_type.code = code
-    exc_type.macro = macro
+        exc_type.code = code
+        exc_type.macro = macro
     if not getattr(exc_type, "__doc__", None):
         exc_type.__doc__ = f"PCRE2 error for {macro} (code {code})."
     alias = f"PyError{camel}"
     globals()[alias] = exc_type
     __all__.append(alias)
     ERRORS_BY_MACRO.setdefault(macro, exc_type)
-    ERRORS_BY_CODE.setdefault(code, []).append(exc_type)
+    known_types = ERRORS_BY_CODE.setdefault(code, [])
+    if exc_type not in known_types:
+        known_types.append(exc_type)
 
 
 for _macro, _code, _camel in [

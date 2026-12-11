@@ -1369,28 +1369,46 @@ register_pcre_error_types(PyObject *module)
             goto error;
         }
         snprintf(class_name, class_name_len + 1, "PcreError%s", camel);
+        pcre_free(camel);
+
+        PyObject *code_obj = PyLong_FromLong(info->code);
+        if (code_obj == NULL) {
+            pcre_free(class_name);
+            goto error;
+        }
+
+        /* The first macro for a code supplies its canonical exception type.
+         * Other names for the same code must catch that same exception. */
+        PyObject *existing = PyDict_GetItemWithError(PcreErrorByCode, code_obj);
+        if (existing != NULL) {
+            int rc = PyModule_AddObjectRef(module, class_name, existing);
+            Py_DECREF(code_obj);
+            pcre_free(class_name);
+            if (rc < 0) {
+                goto error;
+            }
+            continue;
+        }
+        if (PyErr_Occurred()) {
+            Py_DECREF(code_obj);
+            pcre_free(class_name);
+            goto error;
+        }
 
         size_t qual_name_len = strlen("pcre.") + class_name_len;
         char *qual_name = pcre_malloc(qual_name_len + 1);
         if (qual_name == NULL) {
             PyErr_NoMemory();
+            Py_DECREF(code_obj);
             pcre_free(class_name);
-            pcre_free(camel);
             goto error;
         }
         snprintf(qual_name, qual_name_len + 1, "pcre.%s", class_name);
 
         PyObject *exc_type = PyErr_NewException(qual_name, PcreError, NULL);
         pcre_free(qual_name);
-        pcre_free(camel);
         if (exc_type == NULL) {
-            pcre_free(class_name);
-            goto error;
-        }
-
-        PyObject *code_obj = PyLong_FromLong(info->code);
-        if (code_obj == NULL) {
-            Py_DECREF(exc_type);
+            Py_DECREF(code_obj);
             pcre_free(class_name);
             goto error;
         }
@@ -1418,26 +1436,8 @@ register_pcre_error_types(PyObject *module)
         }
         Py_DECREF(macro_str);
 
-        int contains = PyDict_Contains(PcreErrorByCode, code_obj);
-        if (contains < 0) {
-            Py_DECREF(code_obj);
-            Py_DECREF(exc_type);
-            pcre_free(class_name);
-            goto error;
-        }
-        if (!contains) {
-            if (PyDict_SetItem(PcreErrorByCode, code_obj, exc_type) < 0) {
-                Py_DECREF(code_obj);
-                Py_DECREF(exc_type);
-                pcre_free(class_name);
-                goto error;
-            }
-        }
-
-        if (PyModule_AddObject(module, class_name, exc_type) < 0) {
-            if (!contains) {
-                PyDict_DelItem(PcreErrorByCode, code_obj);
-            }
+        if (PyDict_SetItem(PcreErrorByCode, code_obj, exc_type) < 0 ||
+            PyModule_AddObjectRef(module, class_name, exc_type) < 0) {
             Py_DECREF(code_obj);
             Py_DECREF(exc_type);
             pcre_free(class_name);
@@ -1445,6 +1445,7 @@ register_pcre_error_types(PyObject *module)
         }
         pcre_free(class_name);
         Py_DECREF(code_obj);
+        Py_DECREF(exc_type);
     }
 
 #define ADD_PCRE2_ERROR_CONSTANT(name)                                                     \

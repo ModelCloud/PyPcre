@@ -53,7 +53,7 @@ _cpu_ascii_vector_mode = getattr(_backend, "_cpu_ascii_vector_mode", None)
 
 def _error_code_property(self) -> PcreErrorCode | None:
     try:
-        return PcreErrorCode(self.code)
+        return PcreErrorCode(getattr(self, "code", None))
     except (ValueError, TypeError):
         return None
 
