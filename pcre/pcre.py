@@ -92,6 +92,12 @@ _RAW_SUBSTITUTE_FAST = getattr(_C_PATTERN_TYPE, "_substitute_fast", None)
 _RAW_SUBSTITUTE_PYTHON_FAST = getattr(
     _C_PATTERN_TYPE, "_substitute_python_fast", None
 )
+_validate_literal_subject = getattr(_pcre2, "_validate_literal_subject", None)
+if _validate_literal_subject is None:
+    def _validate_literal_subject(subject: str | bytes) -> None:
+        if isinstance(subject, str):
+            str.encode(subject)
+
 _ORIGINAL_CACHED_COMPILE = cached_compile
 PcreError = _pcre2.PcreError
 Match = getattr(_pcre2, "Match", _CompatMatch)
@@ -895,6 +901,8 @@ class Pattern:
             and type(options) is int
             and options == 0
         ):
+            if type(subject) is str:
+                _validate_literal_subject(subject)
             return [literal_capture] * subject.count(literal_capture)
         literal_multi = getattr(self, "_literal_findall_multi", None)
         if (
@@ -909,6 +917,8 @@ class Pattern:
             and options == 0
         ):
             needle, groups = literal_multi
+            if type(subject) is str:
+                _validate_literal_subject(subject)
             return [groups] * subject.count(needle)
         literal_source = getattr(self, "_literal_split", None)
         if (
@@ -922,6 +932,8 @@ class Pattern:
             and type(options) is int
             and options == 0
         ):
+            if type(subject) is str:
+                _validate_literal_subject(subject)
             if subject.find(literal_source[:1]) < 0:
                 return []
             return [literal_source] * subject.count(literal_source)
@@ -998,6 +1010,8 @@ class Pattern:
                 validate_count_size(maxsplit)
                 return [subject]
             split_limit = -1 if maxsplit == 0 else maxsplit
+            if type(subject) is str:
+                _validate_literal_subject(subject)
             return subject.split(self._literal_split, split_limit)
 
         literal_capture = self._literal_findall
@@ -1136,6 +1150,8 @@ class Pattern:
             and ("\\" not in repl if type(repl) is str else b"\\" not in repl)
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
+            if type(subject) is str:
+                _validate_literal_subject(subject)
             if count < 0:
                 validate_count_size(count)
                 return subject
@@ -1201,6 +1217,8 @@ class Pattern:
             and ("\\" not in repl if type(repl) is str else b"\\" not in repl)
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
+            if type(subject) is str:
+                _validate_literal_subject(subject)
             literal_replace = self._literal_replace
             validate_count_size(count)
             if count < 0:
@@ -1887,6 +1905,8 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
                 literal_capture is not None
                 and type(string) is type(literal_capture)
             ):
+                if type(string) is str:
+                    _validate_literal_subject(string)
                 return [literal_capture] * string.count(literal_capture)
             literal_multi = compiled._literal_findall_multi
             if (
@@ -1894,12 +1914,16 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
                 and type(string) is type(literal_multi[0])
             ):
                 needle, groups = literal_multi
+                if type(string) is str:
+                    _validate_literal_subject(string)
                 return [groups] * string.count(needle)
             literal_split = compiled._literal_split
             if (
                 literal_split is not None
                 and type(string) is type(literal_split)
             ):
+                if type(string) is str:
+                    _validate_literal_subject(string)
                 return [literal_split] * string.count(literal_split)
         if method == _MODULE_FINDALL and _RAW_FINDALL_FAST is not None:
             return _RAW_FINDALL_FAST(raw_pattern, string)

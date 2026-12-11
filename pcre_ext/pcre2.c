@@ -5392,6 +5392,42 @@ Pattern_findall_fast(PatternObject *self, PyObject *const *args, Py_ssize_t narg
     return Pattern_findall(self, args[0], 0, -1, 0);
 }
 
+/* The literal shortcuts operate directly on Python's code points. Reject
+ * isolated surrogates as the standard UTF-8 path would, without encoding
+ * and allocating a second copy of valid text. */
+static inline int
+validate_literal_subject(PyObject *subject)
+{
+    if (!PyUnicode_Check(subject)) {
+        return 0;
+    }
+    if (PyUnicode_READY(subject) < 0) {
+        return -1;
+    }
+    const int kind = PyUnicode_KIND(subject);
+    if (kind == PyUnicode_1BYTE_KIND) {
+        return 0;
+    }
+
+    Py_ssize_t length = PyUnicode_GET_LENGTH(subject);
+    unsigned int has_surrogates = 0;
+    if (kind == PyUnicode_2BYTE_KIND) {
+        const Py_UCS2 *data = PyUnicode_2BYTE_DATA(subject);
+        for (Py_ssize_t i = 0; i < length; ++i) {
+            has_surrogates |= (data[i] & 0xf800u) == 0xd800u;
+        }
+    } else {
+        const Py_UCS4 *data = PyUnicode_4BYTE_DATA(subject);
+        for (Py_ssize_t i = 0; i < length; ++i) {
+            has_surrogates |= (data[i] & 0xfffff800u) == 0xd800u;
+        }
+    }
+    if (has_surrogates && PyUnicode_AsUTF8AndSize(subject, NULL) == NULL) {
+        return -1;
+    }
+    return 0;
+}
+
 static PyObject *
 Pattern_split_literal_capture_fast(PatternObject *self,
                                    PyObject *const *args,
@@ -5417,6 +5453,9 @@ Pattern_split_literal_capture_fast(PatternObject *self,
 
     Py_ssize_t maxsplit = PyLong_AsSsize_t(args[2]);
     if (maxsplit == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    if (!subject_is_bytes && maxsplit >= 0 && validate_literal_subject(args[0]) < 0) {
         return NULL;
     }
     Py_ssize_t split_limit = maxsplit == 0
@@ -5506,6 +5545,9 @@ Pattern_split_literal_captures_fast(PatternObject *self,
 
     Py_ssize_t maxsplit = PyLong_AsSsize_t(args[3]);
     if (maxsplit == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    if (!subject_is_bytes && maxsplit >= 0 && validate_literal_subject(args[0]) < 0) {
         return NULL;
     }
     Py_ssize_t split_limit = maxsplit == 0
@@ -6798,8 +6840,18 @@ module_snapshot_buffer(PyObject *Py_UNUSED(module), PyObject *subject)
     return buffer_bytes_from_object(subject, &data, &length);
 }
 
+static PyObject *
+module_validate_literal_subject(PyObject *Py_UNUSED(module), PyObject *subject)
+{
+    if (validate_literal_subject(subject) < 0) {
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef module_methods[] = {
     {"_snapshot_buffer", module_snapshot_buffer, METH_O, NULL},
+    {"_validate_literal_subject", module_validate_literal_subject, METH_O, NULL},
     {"compile", (PyCFunction)module_compile, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Compile a pattern into a PCRE2 Pattern object." )},
     {"match", (PyCFunction)module_match, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Match a pattern against the beginning of a string." )},
     {"search", (PyCFunction)module_search, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Search a string for a pattern." )},
