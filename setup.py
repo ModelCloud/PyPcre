@@ -5,17 +5,20 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import platform
 import shlex
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 from setuptools import Extension, setup
 from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.command.build_ext import build_ext
+from setuptools.command.sdist import sdist
 
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -332,6 +335,11 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
 
 class PyPcreBuildExt(build_ext):
+    def run(self):
+        if sys.implementation.name != "cpython":
+            raise RuntimeError("PyPcre requires CPython 3.10 or later to build its native extension.")
+        super().run()
+
     def build_extensions(self):
         config = collect_build_config()
         version = self.distribution.get_version()
@@ -375,6 +383,35 @@ class PyPcreBuildExt(build_ext):
         super().build_extensions()
 
 
+class PyPcreSdist(sdist):
+    def make_archive(
+        self, base_name, format, root_dir=None, base_dir=None, owner=None, group=None
+    ):
+        epoch = os.environ.get("SOURCE_DATE_EPOCH")
+        if epoch is None or format != "gztar" or owner is not None or group is not None:
+            return super().make_archive(base_name, format, root_dir, base_dir, owner, group)
+        mtime = int(epoch)
+        archive_path = Path(f"{base_name}.tar.gz")
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        tree = base_dir or "."
+
+        def normalize(info):
+            info.mtime = mtime
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            executable = info.isdir() or info.mode & 0o111
+            info.mode = 0o755 if executable else 0o644
+            return info
+
+        with (
+            archive_path.open("wb") as destination,
+            gzip.GzipFile(filename="", mode="wb", fileobj=destination, mtime=mtime) as compressed,
+            tarfile.open(fileobj=compressed, mode="w|") as archive,
+        ):
+            archive.add(Path(root_dir or ".") / tree, arcname=tree, filter=normalize)
+        return str(archive_path)
+
+
 class PyPcreWheel(bdist_wheel):
     def get_tag(self):
         python, abi, platform_tag = super().get_tag()
@@ -407,5 +444,5 @@ setup(
     packages=["pcre"],
     package_data={"pcre": ["include/pypcre_abi.h"]},
     ext_modules=[EXTENSION],
-    cmdclass={"build_ext": PyPcreBuildExt, "bdist_wheel": PyPcreWheel},
+    cmdclass={"build_ext": PyPcreBuildExt, "bdist_wheel": PyPcreWheel, "sdist": PyPcreSdist},
 )

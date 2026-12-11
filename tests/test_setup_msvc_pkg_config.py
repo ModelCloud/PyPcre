@@ -1,6 +1,7 @@
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -98,6 +99,19 @@ def test_wsl_windows_uses_pkg_config(monkeypatch, setup_module):
     assert ("PCRE2_CODE_UNIT_WIDTH", "8") in config["define_macros"]
     assert "/mingw64/lib" in config["library_dirs"]
     assert "pcre2-8" in config["libraries"]
+
+
+def test_build_rejects_unsupported_python_before_running_the_compiler(setup_module, monkeypatch):
+    from setuptools import Distribution
+
+    runtime = SimpleNamespace(implementation=SimpleNamespace(name="pypy"))
+    monkeypatch.setattr(setup_module, "sys", runtime)
+    command = setup_module.PyPcreBuildExt(Distribution())
+
+    with mock.patch.object(setup_module.build_ext, "run") as build:
+        with pytest.raises(RuntimeError, match="requires CPython"):
+            command.run()
+        build.assert_not_called()
 
 
 def test_extension_uses_distribution_version(setup_module, tmp_path):
@@ -259,3 +273,34 @@ def test_macos_config_uses_requested_deployment_target(monkeypatch, setup_module
 
     assert config["extra_compile_args"][-1] == "-mmacosx-version-min=13.3"
     assert config["extra_link_args"][-1] == "-mmacosx-version-min=13.3"
+
+
+def test_source_archive_honors_fixed_build_epoch(setup_module, tmp_path, monkeypatch):
+    import gzip
+    import os
+    import tarfile
+    from setuptools import Distribution
+
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1760000000")
+    command = setup_module.PyPcreSdist(Distribution())
+    package = "pypcre-1.0"
+    manifests = []
+    for index in (1, 2):
+        directory = tmp_path / str(index)
+        tree = directory / package
+        tree.mkdir(parents=True)
+        document = tree / "README.md"
+        document.write_bytes(b"source package\n")
+        document.chmod(0o600 if index == 1 else 0o644)
+        os.utime(document, (index, index))
+        path = command.make_archive(directory / "artifact", "gztar", directory, package)
+        with gzip.open(path, "rb") as archive:
+            assert archive.read(1)
+            assert archive.mtime == 1760000000
+        with tarfile.open(path, "r:gz") as archive:
+            member = archive.getmember(f"{package}/README.md")
+            assert member.mtime == 1760000000
+            assert member.mode == 0o644
+            assert archive.extractfile(member).read() == b"source package\n"
+        manifests.append(Path(path).read_bytes())
+    assert manifests[0] == manifests[1]
