@@ -1,1 +1,2 @@
 include pcre_ext/*.h
+include CHANGELOG.md
