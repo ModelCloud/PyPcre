@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Contact: qubitium@modelcloud.ai, x.com/qubitium
 -->
-<div align=center>
-<img width="500" alt="image" src="https://github.com/user-attachments/assets/92964c3a-f82e-4949-bd27-278f57c62d9f" />
+<div align="center">
+  <img src="docs/assets/pypcre-banner.webp" alt="PyPcre — Fast Python regex">
 </div>
 <h1 align="center">PyPcre (Python PCRE2 Binding) 🧬</h1>
 
