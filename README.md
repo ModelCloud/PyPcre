@@ -210,7 +210,11 @@ pip install PyPcre
 ```
 
 PyPcre requires CPython 3.10 or later.
-Linux x86_64 and macOS release wheels include a pinned PCRE2 library. Source builds use the system `libpcre2-8` by default when available. See [Building](https://github.com/ModelCloud/PyPcre#building) for manual build details.
+PyPI publishes source distributions. Source builds use the system `libpcre2-8`
+by default when available. The [Release workflow](https://github.com/ModelCloud/PyPcre/actions/workflows/release.yml)
+provides built wheels as workflow artifacts. Its Linux x86_64 and macOS wheels
+include a pinned PCRE2 library. See [Building](https://github.com/ModelCloud/PyPcre#building)
+for manual build details.
 
 ## Platform Support (Validated) ✅
 

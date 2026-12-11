@@ -355,3 +355,25 @@ def test_explicit_pcre2_directories_precede_pkg_config(monkeypatch, setup_module
         str(configured / "other-lib/libpcre2-8.a"),
         str(default / "lib/libpcre2-8.a"),
     ]
+
+
+@pytest.mark.parametrize("versioned", [False, True])
+def test_pkg_config_absolute_pcre2_file_suppresses_fallback(
+    monkeypatch, setup_module, tmp_path, versioned
+):
+    if setup_module.os.name == "nt":
+        suffix = ".0.lib" if versioned else ".lib"
+    else:
+        suffix = ".0.dylib" if versioned else ".a"
+    library = tmp_path / f"{setup_module.LIBRARY_BASENAME}{suffix}"
+    library.touch()
+    monkeypatch.setattr(setup_module, "is_windows_platform", lambda: False)
+    monkeypatch.setattr(
+        setup_module, "run_pkg_config",
+        lambda option: [str(library)] if option == "--libs" else [],
+    )
+
+    config = setup_module.collect_build_config()
+
+    assert "pcre2-8" not in config["libraries"]
+    assert config["extra_link_args"][0] == str(library)
