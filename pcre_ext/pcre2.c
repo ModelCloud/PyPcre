@@ -5868,6 +5868,8 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
         engine_compile_options &= ~PCRE2_NO_UTF_CHECK;
     }
 
+    jit = jit && jit_host_available();
+
     /* On runtimes whose JIT start-of-match optimization loses matches
      * (PCRE2 10.46/10.47, see jit_start_optimize_broken), compile
      * JIT-bound patterns without start optimizations.  The injected bit is
@@ -6515,6 +6517,9 @@ detect_offset_limit_support(void)
 static int
 jit_anchor_fixup_needed(void)
 {
+    if (!jit_host_available()) {
+        return 0;
+    }
     int current = atomic_load_explicit(&jit_anchor_fixup_needed_state, memory_order_acquire);
     if (current != -1) {
         return current;
@@ -6601,6 +6606,9 @@ jit_anchor_fixup_needed(void)
 static int
 jit_start_optimize_broken(void)
 {
+    if (!jit_host_available()) {
+        return 0;
+    }
     int current = atomic_load_explicit(&jit_start_optimize_broken_state, memory_order_acquire);
     if (current != -1) {
         return current;

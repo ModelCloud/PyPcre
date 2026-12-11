@@ -180,7 +180,7 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
         }
         return NULL;
     }
-    jit = pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0;
+    jit = jit_host_available() && pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0;
     handle = (pypcre_pattern *)calloc(1, sizeof(*handle));
     if (handle == NULL) {
         pcre2_code_free(code);

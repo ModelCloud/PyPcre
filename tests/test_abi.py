@@ -4,6 +4,10 @@
 """Exercise the stable native ABI consumed by Tokenicer."""
 
 import ctypes
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
 
 import pcre_ext_c
 import pytest
@@ -101,3 +105,34 @@ def test_abi_reports_compile_errors():
     pattern = api.compile(b"(", 1, 0, error, 256)
     assert not pattern
     assert error.value
+
+
+def test_jit_capability_is_shared_and_warns_once():
+    script = textwrap.dedent(r"""
+        from concurrent.futures import ThreadPoolExecutor
+        import pcre
+        from test_abi import test_abi_compiles_and_matches
+
+        def compile_and_match(index):
+            text = f"token{index}"
+            pattern = pcre.compile(text, flags=pcre.Flag.JIT)
+            assert pattern.fullmatch(text)
+            test_abi_compiles_and_matches(text.encode() + rb"|\p{L}+")
+            return pattern.jit
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            states = set(pool.map(compile_and_match, range(32)))
+        assert len(states) == 1
+        print(int(states.pop()))
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() in {"0", "1"}
+    expected_warnings = int(result.stdout.strip() == "0")
+    assert result.stderr.count("PyPcre warning: PCRE2 JIT is unavailable") == expected_warnings

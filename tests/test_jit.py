@@ -14,7 +14,7 @@ _BAD_OPTION_SENTINEL = 0xFFFFFFFF
 
 @pytest.fixture
 def require_jit_backend():
-    if not pcre.configure():
+    if not pcre.compile("a", flags=Flag.JIT).jit:
         pytest.skip("PCRE2 JIT support unavailable on this platform")
     yield
 

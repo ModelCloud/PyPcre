@@ -5,6 +5,79 @@
 
 #include "pcre2_module.h"
 
+#include <stdio.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
+static int host_jit_available;
+
+static void
+probe_host_jit(void)
+{
+    uint32_t supported = 0;
+    int error_code;
+    PCRE2_SIZE error_offset;
+    PCRE2_SIZE jit_size = 0;
+
+    if (pcre2_config(PCRE2_CONFIG_JIT, &supported) == 0 && supported) {
+        pcre2_code *code = pcre2_compile((PCRE2_SPTR)"a", 1, 0,
+                                        &error_code, &error_offset, NULL);
+        if (code != NULL) {
+            if (pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0 &&
+                pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size) == 0 &&
+                jit_size > 0) {
+                pcre2_jit_stack *stack = pcre2_jit_stack_create(
+                    32 * 1024, 32 * 1024, NULL);
+                host_jit_available = stack != NULL;
+                pcre2_jit_stack_free(stack);
+            }
+            pcre2_code_free(code);
+        }
+    }
+
+    if (!host_jit_available) {
+        /* The C ABI may run without a Python thread state. */
+        fputs("PyPcre warning: PCRE2 JIT is unavailable on this host. "
+              "Using interpreted matching. Check that PCRE2 was built with JIT "
+              "support and the host permits executable memory.\n", stderr);
+    }
+}
+
+#if defined(_WIN32)
+static INIT_ONCE host_jit_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK
+probe_host_jit_windows(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+    (void)once;
+    (void)parameter;
+    (void)context;
+    probe_host_jit();
+    return TRUE;
+}
+#else
+static pthread_once_t host_jit_once = PTHREAD_ONCE_INIT;
+#endif
+
+int
+jit_host_available(void)
+{
+#if defined(_WIN32)
+    if (!InitOnceExecuteOnce(&host_jit_once, probe_host_jit_windows, NULL, NULL)) {
+        return 0;
+    }
+#else
+    if (pthread_once(&host_jit_once, probe_host_jit) != 0) {
+        return 0;
+    }
+#endif
+    return host_jit_available;
+}
+
 static PyThread_type_lock jit_serial_lock = NULL;
 
 #if defined(PCRE_EXT_HAVE_ATOMICS)
