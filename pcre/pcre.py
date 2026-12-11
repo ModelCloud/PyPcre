@@ -1001,8 +1001,8 @@ class Pattern:
             ]
 
         # Empty patterns split at every code point/byte; avoid per-match overhead.
-        if limit is None and self.pattern in ("", b""):
-            if is_bytes_like(subject):
+        if limit is None and type(subject) in (str, bytes) and self.pattern in ("", b""):
+            if type(subject) is bytes:
                 return (
                     [b""]
                     + [bytes(subject[i : i + 1]) for i in range(len(subject))]
