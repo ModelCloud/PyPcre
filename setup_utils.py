@@ -686,6 +686,7 @@ def _prepare_pcre2_source() -> tuple[list[str], list[str], list[str]]:
                 "-DPCRE2_BUILD_PCRE2GREP=OFF",
                 "-DPCRE2_BUILD_PCRE2TEST=OFF",
                 "-DBUILD_SHARED_LIBS=OFF",  # build a static lib
+                "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
             ]
             # On Windows, force MSVC and the /MD runtime. Never let CMake pick MinGW.
             if _is_windows_platform():
@@ -734,6 +735,7 @@ def _prepare_pcre2_source() -> tuple[list[str], list[str], list[str]]:
                         "--disable-pcre2test",
                         "--enable-static",
                         "--disable-shared",
+                        "--with-pic",
                     ]
                     subprocess.run(configure_command, cwd=build_dir, env=env, check=True)
                     subprocess.run(["make", "-j4"], cwd=build_dir, env=env, check=True)

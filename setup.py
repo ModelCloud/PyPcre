@@ -140,7 +140,9 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
     for path in source_library_files:
         extend_unique(library_files, path)
 
-    use_pkg_config = not is_windows_platform() or is_wsl_environment()
+    use_pkg_config = not source_library_files and (
+        not is_windows_platform() or is_wsl_environment()
+    )
     if use_pkg_config:
         cflags = run_pkg_config("--cflags")
         libs = run_pkg_config("--libs")
@@ -184,22 +186,23 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
     extend_env_paths(libraries, "PYPCRE_LIBRARIES")
 
-    directory_candidates = [Path(p) for p in library_dirs]
-    directory_candidates.extend(Path(p) for p in discover_library_dirs())
-    for directory in directory_candidates:
-        located = locate_library_file(directory)
-        if located is not None:
-            extend_unique(library_files, str(located))
+    if not source_library_files:
+        directory_candidates = [Path(p) for p in library_dirs]
+        directory_candidates.extend(Path(p) for p in discover_library_dirs())
+        for directory in directory_candidates:
+            located = locate_library_file(directory)
+            if located is not None:
+                extend_unique(library_files, str(located))
 
-    if use_pkg_config:
-        for path in find_library_with_pkg_config():
+        if use_pkg_config:
+            for path in find_library_with_pkg_config():
+                extend_unique(library_files, path)
+
+        for path in find_library_with_ldconfig():
             extend_unique(library_files, path)
 
-    for path in find_library_with_ldconfig():
-        extend_unique(library_files, path)
-
-    for path in find_library_with_brew():
-        extend_unique(library_files, path)
+        for path in find_library_with_brew():
+            extend_unique(library_files, path)
 
     library_dirs = filter_incompatible_multiarch(library_dirs)
     library_files = filter_incompatible_multiarch(library_files)
