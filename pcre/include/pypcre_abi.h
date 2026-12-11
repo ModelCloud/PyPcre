@@ -16,8 +16,10 @@
  * PYPCRE_ABI_CAPSULE is the internal capsule name. PyCapsule_Import would
  * interpret it as a module path and try to import "pypcre".
  *
- * Every function is safe to call without the GIL.  Patterns are immutable and
- * may be shared by any number of threads; match state is per thread.
+ * Every function is safe to call without the GIL. Patterns are immutable and
+ * may be shared across threads while the caller keeps a reference alive.
+ * Borrowed scans use thread-local scratch state. Pull iterators own their
+ * match state. Lengths and offsets are bytes and spans are half-open.
  */
 
 #ifndef PYPCRE_ABI_H
@@ -29,7 +31,7 @@
 #define PYPCRE_ABI_VERSION 3
 #define PYPCRE_ABI_CAPSULE "pypcre._abi"
 
-/* Compile options understood by pypcre_compile. */
+/* PCRE2 option bits enabled by compile even when options is zero. */
 #define PYPCRE_UTF 0x00080000u
 #define PYPCRE_UCP 0x00020000u
 
@@ -41,8 +43,8 @@ typedef struct pypcre_pattern pypcre_pattern;
 typedef struct pypcre_match_iterator pypcre_match_iterator;
 
 /*
- * Called once per non-empty match.  Return non-zero to stop iteration.
- * The callback runs without the GIL.
+ * Called synchronously on the calling thread, with that thread's current
+ * GIL and Python thread state. Return non-zero to stop iteration.
  */
 typedef int (*pypcre_match_callback)(void *context, size_t start, size_t end);
 
@@ -50,36 +52,41 @@ typedef struct {
     int version;
 
     /*
-     * Compile a UTF-8 pattern.  Returns NULL on failure and, when `errbuf` is
-     * supplied, writes a NUL-terminated diagnostic. A non-NULL pattern
-     * with length zero is valid.
+     * Compile length bytes from a non-NULL UTF-8 pattern, with UTF and UCP
+     * enabled. A length of zero is valid. Returns one owned reference, or
+     * NULL on failure. When a diagnostic is available and errbuf is non-NULL
+     * with positive errcap, writes a NUL-terminated message. Initialize the
+     * optional buffer before calling if it will be read on every failure.
      */
     pypcre_pattern *(*compile)(const char *pattern, size_t length,
                                uint32_t options, char *errbuf, size_t errcap);
 
+    /* Release one owned reference. */
     void (*free)(pypcre_pattern *pattern);
 
     /*
      * Find the next non-empty match at or after `*offset`.
      *
-     * Returns 1 and fills start/end on a match, 0 at end of subject, -1 on a
-     * PCRE2 error.  On success `*offset` is advanced past the match.
-     * Interpreted matching validates the subject for each call. Use
-     * for_each_match to iterate an unchanged subject in one pass, or the ABI
-     * v3 iterator to pull successive matches from an owned subject snapshot.
+     * Supply valid UTF-8 and a starting offset on a character boundary for
+     * normal UTF matching. The JIT fast path relies on these preconditions.
+     * The subject must remain unchanged for the duration of the call.
+     * Returns 1 and fills start/end on a match, 0 on exhaustion, or -1 on
+     * failure. On success `*offset` is set to the end of the match.
+     * Use for_each_match to scan an unchanged subject in one pass, or the ABI
+     * v3 iterator to pull successive matches from an owned snapshot.
      */
     int (*next_match)(pypcre_pattern *pattern, const uint8_t *subject,
                       size_t length, size_t *offset, size_t *start,
                       size_t *end);
 
+    /* Return the number of capture groups, excluding the whole match. */
     uint32_t (*capture_count)(const pypcre_pattern *pattern);
 
     /*
-     * Iterate every non-empty match in one call.  This avoids a function
-     * call through the ABI for every match; the callback is a direct C call.
-     * The subject must remain unchanged until iteration returns.
+     * Iterate every non-empty match in one call through a direct C callback.
+     * Keep the pattern alive and the subject unchanged until the call returns.
      *
-     * Returns 0 on success, -1 on a PCRE2 error.
+     * Returns 0 on exhaustion or callback stop, or -1 on failure.
      */
     int (*for_each_match)(pypcre_pattern *pattern, const uint8_t *subject,
                           size_t length, pypcre_match_callback callback,

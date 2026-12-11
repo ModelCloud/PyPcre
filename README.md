@@ -288,7 +288,8 @@ Native consumers that need PCRE2-speed matching without the Python object
 layer can load the `_abi` attribute of the `pcre_ext_c` extension module.
 The capsule's internal name is `pypcre._abi`. It exposes compile, free,
 next-match, and capture-count operations that are safe to call with the GIL
-released; patterns are immutable and match state is per thread. The ABI uses
+released. Patterns are immutable. Borrowed scans use thread-local scratch
+space and pull iterators own their match state. The ABI uses
 the PCRE2 interpreter when JIT support or a JIT stack is unavailable. PyPcre
 checks host JIT capability once per process, shares the result between the
 Python API and the C ABI, and logs one warning to stderr if the host check
@@ -490,11 +491,17 @@ the conversion without repeating the flag.
 
 The C header in `pcre/include/pypcre_abi.h` exposes match iteration without
 holding the GIL. ABI v2 `for_each_match` works on a caller-owned subject that
-stays unchanged until the callback loop returns. ABI v3 adds `iterator_create`,
+stays unchanged until the callback loop returns. The callback runs on the
+calling thread in its current GIL state. ABI v3 adds `iterator_create`,
 `iterator_next`, and `iterator_free` for pull-based iteration. The iterator
-copies the subject, retains the pattern, and validates the snapshot once.
+copies the subject, retains the pattern, and can reuse validation of a valid
+UTF-8 snapshot. A tolerant scan of invalid UTF can require further validation.
 A caller can release its subject and pattern after creating the iterator.
 Separate iterators can run concurrently.
+
+Lengths and match spans count bytes. Normal `next_match` callers supply valid
+UTF-8 data and start at a character boundary because the JIT fast path relies
+on those conditions. See the [native C ABI reference](https://github.com/ModelCloud/PyPcre/wiki/Native-C-ABI).
 
 ## Documentation 📚
 
