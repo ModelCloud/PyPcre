@@ -430,11 +430,14 @@ the conversion without repeating the flag.
 
 - Unsupported stdlib flags such as `re.DEBUG`, `re.LOCALE`, and `re.ASCII`
   raise `ValueError`. For ASCII character shorthands such as `\w`, use
-  `pcre.ASCII` or `Flag.NO_UCP`. Text still matches Unicode code points.
+  `pcre.ASCII` or `Flag.NO_UCP`. Text still matches Unicode code points and
+  uses Unicode case folding with `pcre.IGNORECASE`. With
+  `pcre.ASCII | pcre.IGNORECASE`, `[a-z]` can match the Kelvin sign (K).
   Use bytes patterns and subjects for byte-oriented matching. Text patterns
   accept only ASCII subjects when effective UTF mode is disabled.
   `Flag.NO_UTF` suppresses the default, and an explicit `Flag.UTF` or
   `(*UTF)` directive can still enable UTF mode.
+  [PCRE2 Unicode case equivalence](https://www.pcre.org/current/doc/html/pcre2unicode.html)
 - Replacement types must match the subject type: text patterns use `str`
   replacements, while byte patterns use bytes-like replacements.
 - If you are porting patterns from the third-party `regex` package, check
