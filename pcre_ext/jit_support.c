@@ -38,17 +38,30 @@ probe_host_jit(void)
             pcre2_code_free(code);
         }
     }
+}
 
-    if (!host_jit_available) {
-        /* The C ABI may run without a Python thread state. */
-        fputs("PyPcre warning: PCRE2 JIT is unavailable on this host. "
-              "Using interpreted matching. Check that PCRE2 was built with JIT "
-              "support and the host permits executable memory.\n", stderr);
-    }
+static void
+emit_jit_unavailable_warning(void)
+{
+    /* The C ABI may run without a Python thread state. */
+    fputs("PyPcre warning: PCRE2 JIT is unavailable on this host. "
+          "Using interpreted matching. Check that PCRE2 was built with JIT "
+          "support and the host permits executable memory.\n", stderr);
 }
 
 #if defined(_WIN32)
 static INIT_ONCE host_jit_once = INIT_ONCE_STATIC_INIT;
+static INIT_ONCE jit_warning_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK
+emit_jit_warning_windows(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+    (void)once;
+    (void)parameter;
+    (void)context;
+    emit_jit_unavailable_warning();
+    return TRUE;
+}
 
 static BOOL CALLBACK
 probe_host_jit_windows(PINIT_ONCE once, PVOID parameter, PVOID *context)
@@ -61,6 +74,7 @@ probe_host_jit_windows(PINIT_ONCE once, PVOID parameter, PVOID *context)
 }
 #else
 static pthread_once_t host_jit_once = PTHREAD_ONCE_INIT;
+static pthread_once_t jit_warning_once = PTHREAD_ONCE_INIT;
 #endif
 
 int
@@ -76,6 +90,16 @@ jit_host_available(void)
     }
 #endif
     return host_jit_available;
+}
+
+void
+jit_warn_unavailable(void)
+{
+#if defined(_WIN32)
+    (void)InitOnceExecuteOnce(&jit_warning_once, emit_jit_warning_windows, NULL, NULL);
+#else
+    (void)pthread_once(&jit_warning_once, emit_jit_unavailable_warning);
+#endif
 }
 
 static PyThread_type_lock jit_serial_lock = NULL;

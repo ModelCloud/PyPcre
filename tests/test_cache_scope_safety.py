@@ -122,19 +122,22 @@ def test_module_hot_cache_tracks_thread_default_across_threads() -> None:
 
 def test_module_hot_cache_tracks_configured_jit_default() -> None:
     original = pcre.configure()
+    jit_available = pcre_ext_c.compile("jit-policy-probe").jit if original else None
     source = "module-jit-policy"
     pcre.clear_cache()
     try:
         first = pcre.search(source, source).re
         toggled = pcre.configure(jit=not original)
         second = pcre.search(source, source).re
+        if not original:
+            jit_available = pcre_ext_c.compile("jit-policy-probe").jit
     finally:
         pcre.configure(jit=original)
         pcre.clear_cache()
 
     assert second is not first
-    assert first.jit is original
-    assert second.jit is toggled
+    assert first.jit is (original and jit_available)
+    assert second.jit is (toggled and jit_available)
 
 
 def test_public_compile_shares_default_module_hot_entry() -> None:
@@ -289,7 +292,7 @@ def test_module_uncached_compile_uses_its_configuration_snapshot(
     base = pcre.compile("snapshot-base", flags=int(pcre.Flag.NO_JIT))
     observed: list[tuple[str, int, bool]] = []
 
-    def fake_cached_compile(pattern, flags, wrapper, *, jit):
+    def fake_cached_compile(pattern, flags, wrapper, *, jit, jit_required=True):
         observed.append((pattern, flags, jit))
         return base
 

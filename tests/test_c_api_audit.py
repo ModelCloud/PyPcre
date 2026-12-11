@@ -395,6 +395,8 @@ def test_process_global_extension_is_rejected_in_subinterpreters() -> None:
     reason="exercises the standard-GIL lock handoff",
 )
 def test_forced_jit_serialization_does_not_deadlock_with_gil_release() -> None:
+    if not raw.compile("jit-probe").jit:
+        pytest.skip("PCRE2 JIT support unavailable on this platform")
     source = textwrap.dedent(
         """
         import concurrent.futures

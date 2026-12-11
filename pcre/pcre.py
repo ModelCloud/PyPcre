@@ -1452,7 +1452,9 @@ def _compile_default_snapshot(
     native_flags = (
         _pcre2.PCRE2_UTF | _pcre2.PCRE2_UCP if isinstance(adjusted_pattern, str) else 0
     )
-    cached = cached_compile(adjusted_pattern, native_flags, Pattern, jit=jit)
+    cached = cached_compile(
+        adjusted_pattern, native_flags, Pattern, jit=jit, jit_required=False
+    )
     compiled = _policy_wrapper(cached, thread_mode)
     if limit and cache_input_allowed(pattern):
         cache[key] = compiled
@@ -1487,6 +1489,7 @@ def _compile_flagged_builtin(
             strip_py_only_flags(effective_flags),
             Pattern,
             jit=jit,
+            jit_required=bool(native_source_flags & JIT),
         )
         compiled = _policy_wrapper(cached, thread_mode)
         if limit and cache_input_allowed(pattern):
@@ -1525,7 +1528,7 @@ def compile(pattern: Any, flags: FlagInput = 0) -> Pattern:
         else:
             native_flags = 0
         compiled = cached_compile(
-            adjusted_pattern, native_flags, Pattern, jit=default_jit
+            adjusted_pattern, native_flags, Pattern, jit=default_jit, jit_required=False
         )
         thread_mode = (
             _THREAD_MODE_AUTO if get_thread_default() else _THREAD_MODE_DISABLED
@@ -1635,7 +1638,10 @@ def compile(pattern: Any, flags: FlagInput = 0) -> Pattern:
     )
     native_flags = strip_py_only_flags(effective_flags)
 
-    compiled = cached_compile(adjusted_pattern, native_flags, Pattern, jit=resolved_jit)
+    compiled = cached_compile(
+        adjusted_pattern, native_flags, Pattern, jit=resolved_jit,
+        jit_required=jit_override is True,
+    )
     return _policy_wrapper(compiled, thread_mode)
 
 

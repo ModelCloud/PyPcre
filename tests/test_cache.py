@@ -221,7 +221,7 @@ def test_cached_compile_thread_local_isolation(monkeypatch: pytest.MonkeyPatch) 
 
     main_result = cache_mod.cached_compile("expr", 0, wrapper, jit=False)
     assert main_result == "wrapped:compiled:1"
-    assert list(main_store.keys()) == [("expr", 0, False)]
+    assert list(main_store.keys()) == [("expr", 0, False, False)]
 
     barrier = threading.Barrier(2)
     worker_store_keys: List[Any] = []
@@ -252,12 +252,12 @@ def test_cached_compile_thread_local_isolation(monkeypatch: pytest.MonkeyPatch) 
 
     assert not worker_errors
     assert worker_results == ["wrapped:compiled:2"]
-    assert worker_store_keys == [("expr", 0, False)]
+    assert worker_store_keys == [("expr", 0, False, False)]
     assert compile_calls == [
         "MainThread:expr:0:False",
         "cache-worker:expr:0:False",
     ]
-    assert list(main_store.keys()) == [("expr", 0, False)]  # untouched by worker
+    assert list(main_store.keys()) == [("expr", 0, False, False)]  # untouched by worker
 
 
 def test_clear_cache_invalidates_live_worker_on_next_use(
@@ -435,7 +435,7 @@ def test_set_cache_limit_shrink_evicts_oldest(monkeypatch: pytest.MonkeyPatch) -
 
     cache_mod.set_cache_limit(2)
     assert len(store) == 2
-    assert list(store.keys()) == [("3", 0, False), ("4", 0, False)]
+    assert list(store.keys()) == [("3", 0, False, False), ("4", 0, False, False)]
 
 
 def test_cached_compile_bypasses_cache_for_unhashable_key(
@@ -476,7 +476,7 @@ def test_thread_cache_cleanup_no_leak() -> None:
 
         def worker() -> None:
             for _ in range(200):
-                ext.match("foo", "foo")
+                ext.match("foo", "foo", jit=False)
 
         threads = [threading.Thread(target=worker) for _ in range(10)]
         for thread in threads:

@@ -79,7 +79,7 @@ class _ThreadCacheState(local):
 
     def __init__(self) -> None:
         self.cache_limit: int | None = _DEFAULT_THREAD_CACHE_LIMIT
-        self.pattern_cache: dict[tuple[Any, int, bool], Any] = {}
+        self.pattern_cache: dict[tuple[Any, int, bool, bool], Any] = {}
         self.epoch = get_cache_epoch()
 
 
@@ -90,7 +90,7 @@ class _GlobalCacheState:
 
     def __init__(self) -> None:
         self.cache_limit: int | None = _DEFAULT_GLOBAL_CACHE_LIMIT
-        self.pattern_cache: dict[tuple[Any, int, bool], Any] = {}
+        self.pattern_cache: dict[tuple[Any, int, bool, bool], Any] = {}
         self.lock = RLock()
 
 
@@ -141,12 +141,20 @@ def cache_strategy(strategy: str | None = None) -> str:
     )
 
 
+def _compile_native(pattern: Any, flags: int, jit: bool, jit_required: bool) -> _pcre2.Pattern:
+    # Pass the captured default by value without marking a preference as required.
+    if jit and not jit_required:
+        return _pcre2.compile(pattern, flags=flags, jit=True, _jit_required=False)
+    return _pcre2.compile(pattern, flags=flags, jit=jit)
+
+
 def _cached_compile_thread_local(
     pattern: Any,
     flags: int,
     wrapper: Callable[[_pcre2.Pattern], T],
     *,
     jit: bool,
+    jit_required: bool = True,
 ) -> T:
     current_epoch = get_cache_epoch()
     if _THREAD_LOCAL.epoch != current_epoch:
@@ -158,16 +166,16 @@ def _cached_compile_thread_local(
 
     cache_limit = _bounded_cache_limit(_THREAD_LOCAL.cache_limit)
     if not cache_input_allowed(pattern):
-        return wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+        return wrapper(_compile_native(pattern, flags, jit, jit_required))
     if cache_limit == 0:
-        return wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+        return wrapper(_compile_native(pattern, flags, jit, jit_required))
 
-    key = (pattern, flags, bool(jit))
+    key = (pattern, flags, bool(jit), bool(jit and jit_required))
     cache = _THREAD_LOCAL.pattern_cache
     try:
         cached = cache[key]
     except KeyError:
-        compiled = wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+        compiled = wrapper(_compile_native(pattern, flags, jit, jit_required))
         active_limit = _bounded_cache_limit(_THREAD_LOCAL.cache_limit)
         # Re-read the *global* epoch: another thread may have run clear_cache()
         # while we compiled, and caching the result stamped with the old epoch
@@ -181,7 +189,7 @@ def _cached_compile_thread_local(
         cache[key] = compiled
         return compiled
     except TypeError:
-        return wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+        return wrapper(_compile_native(pattern, flags, jit, jit_required))
     else:
         return cast(T, cached)
 
@@ -192,14 +200,15 @@ def _cached_compile_global(
     wrapper: Callable[[_pcre2.Pattern], T],
     *,
     jit: bool,
+    jit_required: bool = True,
 ) -> T:
     cache_limit = _bounded_cache_limit(_GLOBAL_STATE.cache_limit)
     if not cache_input_allowed(pattern):
-        return wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+        return wrapper(_compile_native(pattern, flags, jit, jit_required))
     if cache_limit == 0:
-        return wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+        return wrapper(_compile_native(pattern, flags, jit, jit_required))
 
-    key = (pattern, flags, bool(jit))
+    key = (pattern, flags, bool(jit), bool(jit and jit_required))
     lock = _GLOBAL_STATE.lock
     with lock:
         try:
@@ -207,12 +216,12 @@ def _cached_compile_global(
         except KeyError:
             pass
         except TypeError:
-            return wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+            return wrapper(_compile_native(pattern, flags, jit, jit_required))
         else:
             return cast(T, cached)
 
     compile_epoch = get_cache_epoch()
-    compiled = wrapper(_pcre2.compile(pattern, flags=flags, jit=jit))
+    compiled = wrapper(_compile_native(pattern, flags, jit, jit_required))
 
     with lock:
         if _GLOBAL_STATE.cache_limit == 0 or compile_epoch != get_cache_epoch():
@@ -237,12 +246,13 @@ def cached_compile(
     wrapper: Callable[[_pcre2.Pattern], T],
     *,
     jit: bool,
+    jit_required: bool = True,
 ) -> T:
     """Compile *pattern* with *flags*, caching wrapper results when hashable."""
 
     if _CACHE_STRATEGY is _CacheStrategy.THREAD_LOCAL:
-        return _cached_compile_thread_local(pattern, flags, wrapper, jit=jit)
-    return _cached_compile_global(pattern, flags, wrapper, jit=jit)
+        return _cached_compile_thread_local(pattern, flags, wrapper, jit=jit, jit_required=jit_required)
+    return _cached_compile_global(pattern, flags, wrapper, jit=jit, jit_required=jit_required)
 
 
 def clear_cache() -> None:
