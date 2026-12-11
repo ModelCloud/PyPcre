@@ -346,7 +346,8 @@ the conversion without repeating the flag.
 - Unsupported stdlib flags such as `re.DEBUG`, `re.LOCALE`, and `re.ASCII`
   raise `ValueError`. For ASCII character shorthands such as `\w`, use
   `pcre.ASCII` or `Flag.NO_UCP`. Text still matches Unicode code points.
-  Use bytes patterns and subjects for byte-oriented matching.
+  Use bytes patterns and subjects for byte-oriented matching. Text patterns
+  compiled with `Flag.NEVER_UTF` accept ASCII subjects.
 - Replacement types must match the subject type: text patterns use `str`
   replacements, while byte patterns use bytes-like replacements.
 - If you are porting patterns from the third-party `regex` package, check

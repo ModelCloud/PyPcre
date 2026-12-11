@@ -629,9 +629,16 @@ advance_one_character(const char *utf8_data,
 }
 
 static int
-ensure_subject_type_compatible(PatternObject *pattern, int subject_is_bytes)
+ensure_subject_type_compatible(PatternObject *pattern, PyObject *subject, int subject_is_bytes)
 {
     if (pattern->pattern_is_bytes == subject_is_bytes) {
+        /* A text match must resolve to Python character boundaries. With
+         * NEVER_UTF, PCRE2 can split a multibyte character into byte matches. */
+        if (!subject_is_bytes && !PyUnicode_IS_ASCII(subject) &&
+            (pattern->compile_options & PCRE2_NEVER_UTF) != 0) {
+            raise_pcre_error("match", PCRE2_ERROR_UTF_IS_DISABLED, 0);
+            return -1;
+        }
         return 0;
     }
     if (pattern->pattern_is_bytes) {
@@ -3073,7 +3080,7 @@ Pattern_create_finditer(PatternObject *pattern,
         goto error;
     }
 
-    if (ensure_subject_type_compatible(pattern, iter->subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(pattern, subject_obj, iter->subject_is_bytes) < 0) {
         goto error;
     }
 
@@ -3440,7 +3447,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         return NULL;
     }
 
-    if (ensure_subject_type_compatible(self, subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(self, subject_obj, subject_is_bytes) < 0) {
         Py_DECREF(utf8_owner);
         return NULL;
     }
@@ -4038,7 +4045,7 @@ Pattern_findall(PatternObject *self,
         goto error;
     }
 
-    if (ensure_subject_type_compatible(self, subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(self, subject_obj, subject_is_bytes) < 0) {
         goto error;
     }
 
@@ -4525,7 +4532,7 @@ Pattern_substitute(PatternObject *self,
         return NULL;
     }
 
-    if (ensure_subject_type_compatible(self, subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(self, subject_obj, subject_is_bytes) < 0) {
         goto error;
     }
 
@@ -4894,7 +4901,7 @@ Pattern_split(PatternObject *self,
         goto error;
     }
 
-    if (ensure_subject_type_compatible(self, subject_is_bytes) < 0) {
+    if (ensure_subject_type_compatible(self, subject_obj, subject_is_bytes) < 0) {
         goto error;
     }
 

@@ -590,3 +590,13 @@ def test_never_unicode_flag_disables_only_the_implicit_default(never, enabling, 
         pcre.compile("x", never | enabling)
     with pytest.raises(error):
         pcre.compile(inline + "x", never)
+
+
+def test_never_utf_text_requires_ascii_subjects():
+    pattern = pcre.compile(".", Flag.NEVER_UTF)
+    assert pattern.findall("xy") == ["x", "y"]
+    with pytest.raises(pcre.PcreErrorUtfIsDisabled):
+        pattern.findall("é")
+    assert pcre.compile(b".", Flag.NEVER_UTF).findall(b"\xc3\xa9") == [
+        b"\xc3", b"\xa9"
+    ]
