@@ -20,6 +20,7 @@ from typing import Any, List
 
 import pcre_ext_c as _pcre2
 
+from . import threads as _threads
 from ._stdlib_re import RE_TEMPLATE, RE_TEMPLATE_FLAG, RE_UNICODE_FLAG, _parser
 from .cache import (
     cache_input_allowed,
@@ -1868,6 +1869,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
         and hot[4]._thread_mode is hot[5]
+        and hot[6] is _threads._THREAD_CONFIG[0]
     ):
         return hot[4]
     if no_flags and (type(pattern) is str or type(pattern) is bytes):
@@ -1885,6 +1887,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
             thread_mode,
         )
         if state.effective_limit > 0 and cache_input_allowed(pattern):
+            # The policy is published before cache notifications run.
             state.module_hot = (
                 pattern,
                 config,
@@ -1892,6 +1895,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
                 epoch,
                 compiled,
                 thread_mode,
+                thread_default,
             )
         return compiled
     return compile(pattern, flags=flags)
@@ -1914,6 +1918,7 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
         and hot[4]._thread_mode is hot[5]
+        and hot[6] is _threads._THREAD_CONFIG[0]
     ):
         compiled = hot[4]
         fast_shape = (
@@ -2456,8 +2461,13 @@ def parallel_map(
     tasks = [_make_task(start, stop) for start, stop in ranges]
     futures, _ = submit_thread_pool_tasks(tasks, max_workers=max_workers)
     results: List[Any] = []
-    for future in futures:
-        results.extend(future.result())
+    try:
+        for future in futures:
+            results.extend(future.result())
+    except BaseException:
+        for future in futures:
+            future.cancel()
+        raise
     return results
 
 

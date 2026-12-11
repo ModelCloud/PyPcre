@@ -228,3 +228,73 @@ def test_thread_configuration_query_and_threshold_change_preserve_warm_compile(m
             assert pcre.compile(source) is compiled
         finally:
             pcre.configure_threads(threshold=threshold)
+
+
+@pytest.mark.parametrize("entry", ["compile", "search"])
+def test_hot_lookup_tracks_published_thread_policy_before_notification(monkeypatch, entry):
+    original = threads.get_thread_default()
+    pcre.configure_threads(enabled=False)
+    source = "concurrent-policy-query"
+    ready, finish = Event(), Event()
+    notify = threads._notify_thread_control
+
+    def lookup():
+        if entry == "compile":
+            return pcre.compile(source)
+        return pcre.search(source, source).re
+
+    def pause_notify():
+        ready.set()
+        assert finish.wait(5)
+        notify()
+
+    try:
+        assert lookup().thread_mode == "disabled"
+        with monkeypatch.context() as patch:
+            patch.setattr(threads, "_notify_thread_control", pause_notify)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                writer = pool.submit(pcre.configure_threads, enabled=True)
+                try:
+                    assert ready.wait(5)
+                    assert pcre.configure_threads() is True
+                    assert lookup().thread_mode == "auto"
+                finally:
+                    finish.set()
+                assert writer.result(timeout=5) is True
+    finally:
+        pcre.configure_threads(enabled=original)
+
+
+@pytest.mark.skipif(not threads.threading_supported(), reason="requires a thread pool")
+def test_parallel_map_failure_cancels_pending_chunks():
+    original = threads.get_thread_pool_size()
+    workers = pcre.configure_thread_pool(max_workers=2)
+    second_running, finish, last_started = Event(), Event(), Event()
+
+    class FaultingPattern(pcre.Pattern):
+        def search(self, subject, **kwargs):
+            if subject == "fail":
+                assert second_running.wait(5)
+                raise ValueError("failed lookup")
+            if subject in ("hold", "also"):
+                if subject == "hold":
+                    second_running.set()
+                assert finish.wait(5)
+            if subject == "last":
+                last_started.set()
+            return super().search(subject, **kwargs)
+
+    try:
+        if workers < 2:
+            pytest.skip("requires two available PyPcre workers")
+        pattern = FaultingPattern(pcre.compile("a", pcre.Flag.NO_JIT)._pattern)
+        pattern.enable_threads()
+        subjects = ["fail"] * 4 + ["hold"] * 4 + ["also"] * 4 + ["last"] * 4
+        with pytest.raises(ValueError, match="failed lookup"):
+            pattern.parallel_map(subjects)
+        assert not last_started.is_set()
+    finally:
+        finish.set()
+        pcre.shutdown_thread_pool()
+        pcre.configure_thread_pool(max_workers=original)
+    assert not last_started.is_set()
