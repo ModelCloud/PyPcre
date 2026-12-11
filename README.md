@@ -5,7 +5,7 @@
 # Contact: qubitium@modelcloud.ai, x.com/qubitium
 -->
 <div align="center">
-  <img src="docs/assets/pypcre-banner.webp" alt="PyPcre — Fast Python regex">
+  <img src="https://raw.githubusercontent.com/ModelCloud/PyPcre/main/docs/assets/pypcre-banner.webp" alt="PyPcre — Fast Python regex">
 </div>
 <h1 align="center">PyPcre (Python PCRE2 Binding) 🧬</h1>
 
@@ -26,7 +26,7 @@ Fast, free-threaded Python bindings for `PCRE2` with a stable `stdlib.re`-compat
 ## Latest News
 * 12/11/2026 **[0.8.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.8.0)**: The C ABI now falls back to interpreted matching when JIT is unavailable, caches host JIT capability and logs one fallback warning, and adds a streaming match callback for native consumers. 🧬⚡
 * 12/10/2026 **[0.7.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.7.0)**: Added a stable C ABI for native consumers and fixed `finditer` byte/index caching on equal offsets. 🧬🔧
-* Older releases are in [CHANGELOG.md](CHANGELOG.md).
+* Older releases are in [CHANGELOG.md](https://github.com/ModelCloud/PyPcre/blob/main/CHANGELOG.md).
 
 ## Why PyPcre ⚡
 
@@ -111,7 +111,7 @@ topology rather than claiming hard CPU affinity.
 The parallel figures are serial-to-parallel speedups. The harness checks
 match values and input order before timing. Both interpreters used the same
 scheduler policy on the Apple host. With PyPcre installed, run the
-[parallel harness](benchmarks/parallel_map_hotpath.py) from the checkout:
+[parallel harness](https://github.com/ModelCloud/PyPcre/blob/main/benchmarks/parallel_map_hotpath.py) from the checkout:
 
 ```bash
 PYPCRE_PARALLEL_SUBJECTS=16 python benchmarks/parallel_map_hotpath.py --method search
@@ -122,7 +122,7 @@ PYPCRE_PARALLEL_SUBJECTS=48 python benchmarks/parallel_map_hotpath.py --method f
 
 Measured on macOS arm64 with CPython 3.14.10, PCRE2 10.46 JIT, and
 `regex` 2026.12.10. Each value is the minimum of seven runs with compiled
-patterns. [The harness](benchmarks/competitor_bench.py) checks result counts
+patterns. [The harness](https://github.com/ModelCloud/PyPcre/blob/main/benchmarks/competitor_bench.py) checks result counts
 before timing. The multiline fixtures contain 100,000 records each, with
 50,000 matching log lines and 100,000 matching names.
 
@@ -144,7 +144,7 @@ tokens = r"(?:(?<=foo)bar|baz)(?!qux)"
 #### `finditer` — same workloads
 
 Measured with the same interpreter and library versions. The
-[finditer harness](benchmarks/finditer_bench.py) materializes the full iterator
+[finditer harness](https://github.com/ModelCloud/PyPcre/blob/main/benchmarks/finditer_bench.py) materializes the full iterator
 during each measurement. The Unicode property workload is available for
 PyPcre and `regex`.
 
@@ -161,7 +161,7 @@ Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled.
 Each value is the median of three batches, using the fastest of seven runs in
 each batch. The benchmark replaces 100,000 space-separated tokens.
 
-A reproducible version lives in [`benchmarks/sub_bench.py`](benchmarks/sub_bench.py).
+A reproducible version lives in [`benchmarks/sub_bench.py`](https://github.com/ModelCloud/PyPcre/blob/main/benchmarks/sub_bench.py).
 
 | Workload | PyPcre (ms) | `re` (ms) | `regex` (ms) | PyPcre edge |
 | --- | ---: | ---: | ---: | --- |
@@ -176,7 +176,7 @@ Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled.
 Each value is the median of three batches, using the fastest of seven runs in
 each batch. The benchmark splits 100,000 space-separated tokens.
 
-A reproducible version lives in [`benchmarks/split_bench.py`](benchmarks/split_bench.py).
+A reproducible version lives in [`benchmarks/split_bench.py`](https://github.com/ModelCloud/PyPcre/blob/main/benchmarks/split_bench.py).
 
 | Workload | PyPcre (ms) | `re` (ms) | `regex` (ms) | PyPcre edge |
 | --- | ---: | ---: | ---: | --- |
@@ -189,7 +189,7 @@ A reproducible version lives in [`benchmarks/split_bench.py`](benchmarks/split_b
 ### Free-Threaded Benchmark Highlights 🧵
 
 Measured on macOS arm64 with free-threaded CPython 3.14.10, PCRE2 10.46 JIT,
-and `regex` 2026.12.10. The [free-threaded harness](benchmarks/free_threaded_bench.py)
+and `regex` 2026.12.10. The [free-threaded harness](https://github.com/ModelCloud/PyPcre/blob/main/benchmarks/free_threaded_bench.py)
 splits each workload at line boundaries and runs it in an eight-worker
 executor. Values are the minimum of seven runs, including executor startup.
 The harness checks that the GIL is disabled after importing the benchmarked
@@ -206,7 +206,7 @@ engines.
 pip install PyPcre
 ```
 
-Linux x86_64 and macOS release wheels include a pinned PCRE2 library. Source builds use the system `libpcre2-8` by default when available. See [Building](#building) for manual build details.
+Linux x86_64 and macOS release wheels include a pinned PCRE2 library. Source builds use the system `libpcre2-8` by default when available. See [Building](https://github.com/ModelCloud/PyPcre#building) for manual build details.
 
 ## Platform Support (Validated) ✅
 
@@ -458,7 +458,7 @@ Separate iterators can run concurrently.
 
 ## Documentation 📚
 
-- [`lastindex` replay and JIT stack fallback](docs/lastindex-and-jit-stack.md) —
+- [`lastindex` replay and JIT stack fallback](https://github.com/ModelCloud/PyPcre/blob/main/docs/lastindex-and-jit-stack.md) —
   how `Match.lastindex`/`lastgroup` are reconstructed, why the replay must use
   the original start offset and options, and how an exhausted JIT stack falls
   back to the interpreter instead of raising.
