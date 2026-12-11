@@ -119,6 +119,7 @@ class _GenCtx:
     closed_nums: list[int] = field(default_factory=list)
     names: list[str] = field(default_factory=list)
     depth: int = 0
+    allow_captures: bool = True
     # Polynomial-blowup cap: at most this many unbounded quantifiers per
     # pattern (each adjacent unbounded atom adds a backtracking degree, and
     # the re oracle has no match limit).
@@ -262,7 +263,7 @@ def _gen_group(ctx: _GenCtx, parent_bounded: bool) -> tuple[str, bool]:
         yes = _gen_atom(ctx)
         no = _gen_atom(ctx)
         return f"(?({cond}){yes}|{no})", False
-    capturing = r >= 0.42
+    capturing = ctx.allow_captures and r >= 0.42
     number = 0
     if capturing:
         # Claim the number at OPEN time: regex numbering is by open paren.
@@ -302,7 +303,14 @@ def _gen_lookaround(ctx: _GenCtx) -> str:
     kind = ctx.rng.random()
     if kind < 0.5:
         opener = "(?=" if kind < 0.25 else "(?!"
-        body, _nullable = _gen_seq(ctx, bounded_only=True, max_pieces=2)
+        allow_captures = ctx.allow_captures
+        if kind >= 0.25 and not ctx.allow_pcre_only and sys.version_info < (3, 11):
+            # re 3.10 can retain failed-branch captures in negative assertions.
+            ctx.allow_captures = False
+        try:
+            body, _nullable = _gen_seq(ctx, bounded_only=True, max_pieces=2)
+        finally:
+            ctx.allow_captures = allow_captures
     else:
         opener = "(?<=" if kind < 0.75 else "(?<!"
         # Lookbehind must be fixed width for both engines: literals/classes
@@ -446,6 +454,29 @@ def _run_workers(target, duration: float, failures: _Failures, seed: int, ops: l
 # ---------------------------------------------------------------------------
 
 
+_DIFFERENTIAL_FLAGS = pcre.Flag.ALT_CIRCUMFLEX
+
+
+def test_stdlib_differential_flags_match_final_empty_line():
+    expression = r"(?m)^"
+    subject = "line\n"
+    expected = re.findall(expression, subject)
+    assert pcre.findall(expression, subject, _DIFFERENTIAL_FLAGS) == expected
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 11), reason="Python 3.10 capture semantics")
+def test_shared_generator_avoids_captures_in_legacy_negative_lookahead():
+    rng = random.Random(123)
+    negative_count = 0
+    for _ in range(128):
+        ctx = _GenCtx(rng=rng, allow_pcre_only=False, is_bytes=False)
+        assertion = _gen_lookaround(ctx)
+        if assertion.startswith("(?!"):
+            negative_count += 1
+            assert ctx.next_group_no == 1
+    assert negative_count > 0
+
+
 def _differential_case(
     rng: random.Random,
     failures: _Failures,
@@ -468,7 +499,7 @@ def _differential_case(
         # d?1([a-f]{0,2}(?=[^_]))- on b'1-0') that pypcre cannot fix.  JIT
         # parity is checked separately below and reported without failing
         # unless PYPCRE_CLOBBER_STRICT_JIT is set.
-        compiled = pcre.compile(pattern_input, flags=pcre.Flag.NO_JIT)
+        compiled = pcre.compile(pattern_input, flags=_DIFFERENTIAL_FLAGS | pcre.Flag.NO_JIT)
     except Exception as exc:
         failures.record(
             f"pcre rejects re-valid pattern: seed={seed} pattern={pattern_input!r} error={exc!r}"
@@ -477,7 +508,7 @@ def _differential_case(
     jit_compiled = None
     if rng.random() < 0.5:
         try:
-            jit_compiled = pcre.compile(pattern_input)
+            jit_compiled = pcre.compile(pattern_input, flags=_DIFFERENTIAL_FLAGS)
         except Exception as exc:
             failures.record(
                 f"jit compile diverges: seed={seed} pattern={pattern_input!r} error={exc!r}"
