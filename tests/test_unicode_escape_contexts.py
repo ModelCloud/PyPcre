@@ -131,3 +131,19 @@ def test_repeated_extended_options_apply_within_one_scope(source, rewritten, sub
     compiled = pcre.compile(source, pcre.Flag.COMPAT_UNICODE_ESCAPE)
     assert compiled.pattern == rewritten
     assert compiled.fullmatch(subject)
+
+
+@pytest.mark.parametrize("directive", ["UTF", "UTF8"])
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029"])
+def test_utf_directive_aliases_enable_unicode_comments_in_scoped_classes(
+    directive, separator
+):
+    prefix = f"(*{directive})(*ANY)(?x:# note{separator}"
+    source = prefix + r"[\u0041])"
+    expected = prefix + r"[\x{0041}])"
+    assert raw.translate_unicode_escapes(source, 0) == expected
+
+    flags = pcre.Flag.NO_UTF | pcre.Flag.COMPAT_UNICODE_ESCAPE
+    compiled = pcre.compile(source, flags)
+    assert compiled.pattern == expected
+    assert compiled.fullmatch("A")

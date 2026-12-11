@@ -492,7 +492,8 @@ pattern_newline(const char *start, const char *end, int *utf)
             break;
         }
         size_t length = (size_t)(close - start - 2);
-        if (length == 3 && memcmp(start + 2, "UTF", 3) == 0) {
+        if ((length == 3 && memcmp(start + 2, "UTF", 3) == 0) ||
+            (length == 4 && memcmp(start + 2, "UTF8", 4) == 0)) {
             *utf = 1;
         }
         for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
