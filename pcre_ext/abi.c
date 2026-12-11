@@ -93,7 +93,13 @@ static void abi_error_message(int code, char *buffer, size_t capacity)
  * without requiring a heap-frame query from newer PCRE2 versions.
  */
 typedef union {
+#if defined(_MSC_VER)
+    /* MSVC does not expose max_align_t in C. Preserve malloc alignment
+     * by using a header whose size is a multiple of that alignment. */
+    unsigned char alignment[MEMORY_ALLOCATION_ALIGNMENT];
+#else
     max_align_t alignment;
+#endif
     size_t bytes;
 } pypcre_match_allocation;
 
