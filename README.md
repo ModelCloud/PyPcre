@@ -461,7 +461,9 @@ the conversion without repeating the flag.
   workers' high-level helper caches on their next cache-backed call. Backend
   scratch buffers remain thread-scoped and are released when that thread exits.
   The matching cache discards native match data larger than 1 MiB, including
-  interpreter frames. Exhausted finditer objects release their match state.
+  interpreter frames. Paused `finditer()` iterators release oversized
+  interpreter frames after yielding a match, and exhausted iterators release
+  their remaining match state.
   Oversized patterns and templates are not retained.
 - `pcre.cache_strategy()` reports the cache strategy chosen at import.
   PyPcre defaults to `"thread-local"`. Set `PYPCRE_CACHE_PATTERN_GLOBAL=1`

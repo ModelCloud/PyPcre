@@ -693,6 +693,15 @@ match_data_cache_acquire(PatternObject *self)
     return global_match_data_cache_acquire(self);
 }
 
+int
+match_data_exceeds_cache_limit(const pcre2_match_data *match_data)
+{
+    /* Cache-owned match data tracks its entire allocation graph, including
+     * heap frames on older PCRE2 versions without the heap-size query. */
+    const MatchAllocation *allocation = (const MatchAllocation *)match_data - 1;
+    return allocation->block.owner->bytes > PYPCRE_MAX_CACHED_MATCH_BYTES;
+}
+
 void
 match_data_cache_release(pcre2_match_data *match_data)
 {
@@ -700,11 +709,7 @@ match_data_cache_release(pcre2_match_data *match_data)
         return;
     }
 
-    /* Match data allocated by this cache also owns PCRE2's heap frames.
-     * Tracking allocations works with older backends that lack the heap-size
-     * query. The published cache slot owns the entire allocation graph. */
-    const MatchAllocation *allocation = (const MatchAllocation *)match_data - 1;
-    if (allocation->block.owner->bytes > PYPCRE_MAX_CACHED_MATCH_BYTES) {
+    if (match_data_exceeds_cache_limit(match_data)) {
         pcre2_match_data_free(match_data);
         return;
     }

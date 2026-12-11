@@ -282,9 +282,11 @@ def test_match_data_cache_releases_large_interpreter_frames(scope: str) -> None:
 
         iterator = expression.finditer(long_subject)
         assert next(iterator).span() == (0, len(long_subject))
+        assert raw.get_match_data_cache_count() == 0
         assert next(iterator, None) is None
         del iterator
-        assert raw.get_match_data_cache_count() == 0
+        # Exhaustion can cache the small buffer used by the final miss.
+        assert raw.get_match_data_cache_count() == 1
 
         assert expression.search(b"a,END").span() == (0, 5)
         assert raw.get_match_data_cache_count() == 1
@@ -293,6 +295,66 @@ def test_match_data_cache_releases_large_interpreter_frames(scope: str) -> None:
     env.pop("PYPCRE_CACHE_PATTERN_GLOBAL", None)
     if scope == "global":
         env["PYPCRE_CACHE_PATTERN_GLOBAL"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("scope", ["thread-local", "global"])
+def test_paused_finditer_releases_large_interpreter_frames(scope: str) -> None:
+    script = textwrap.dedent(r"""
+        import ctypes
+        import sys
+        import pcre
+
+        def live_malloc_bytes():
+            if sys.platform != "darwin":
+                return 0
+
+            class MallocStats(ctypes.Structure):
+                _fields_ = [
+                    ("blocks_in_use", ctypes.c_uint),
+                    ("size_in_use", ctypes.c_size_t),
+                    ("max_size_in_use", ctypes.c_size_t),
+                    ("size_allocated", ctypes.c_size_t),
+                ]
+
+            stats = MallocStats()
+            malloc_zone_statistics = ctypes.CDLL(None).malloc_zone_statistics
+            malloc_zone_statistics.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(MallocStats),
+            ]
+            malloc_zone_statistics.restype = None
+            malloc_zone_statistics(None, ctypes.byref(stats))
+            return stats.size_in_use
+
+        pattern = pcre.compile(rb"(?:[a-z],?)*END|[0-9]+", pcre.Flag.NO_JIT)
+        pcre.configure_match_limits(match_limit=5_000_000)
+        docs = [b"a," * 30_000 + b"END id=" + str(i).encode() + b" tail 99"
+                for i in range(4)]
+        before = live_malloc_bytes()
+        pending = [pattern.finditer(row, endpos=len(row) - 3) for row in docs]
+        first_hits = [next(iterator) for iterator in pending]
+        assert [match.span() for match in first_hits] == [(0, 60_003)] * len(docs)
+        assert live_malloc_bytes() - before < 4 * 1024 * 1024
+
+        # Changing the default after acquiring scratch must leave live
+        # contexts on the iterator's original match limits.
+        pcre.configure_match_limits(match_limit=1)
+        assert [next(iterator).group() for iterator in pending] == [
+            str(i).encode() for i in range(len(docs))
+        ]
+        assert all(list(iterator) == [] for iterator in pending)
+        assert all(match.group().endswith(b"END") for match in first_hits)
+    """)
+    env = os.environ.copy()
+    env["PYPCRE_CACHE_PATTERN_GLOBAL"] = "1" if scope == "global" else "0"
     result = subprocess.run(
         [sys.executable, "-c", script],
         env=env,

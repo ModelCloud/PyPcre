@@ -141,6 +141,7 @@ int cache_initialize(int global_mode);
 void cache_teardown(void);
 pcre2_match_data *match_data_cache_acquire(PatternObject *self);
 void match_data_cache_release(pcre2_match_data *match_data);
+int match_data_exceeds_cache_limit(const pcre2_match_data *match_data);
 pcre2_match_context *match_context_cache_acquire(int use_offset_limit);
 void match_context_cache_release(pcre2_match_context *context, int had_offset_limit);
 void cache_set_context_cache_enabled(int enabled);
