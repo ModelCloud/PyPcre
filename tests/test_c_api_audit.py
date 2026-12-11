@@ -38,11 +38,15 @@ def test_match_unmatched_spans_and_atomic_protocols_match_re() -> None:
 @pytest.mark.parametrize("copy_pattern", [copy.copy, copy.deepcopy])
 def test_pattern_copy_preserves_an_independent_threading_mode(copy_pattern) -> None:
     class LocalPattern(pcre.Pattern):
-        __slots__ = ("settings",)
+        __slots__ = ("settings", "__dict__")
+
+        def __getstate__(self):
+            raise TypeError("pickling is disabled")
 
     base = pcre.compile(r"(?P<word>[a-z]+)", pcre.Flag.NO_JIT)
     original = LocalPattern(base._pattern)
     original.settings = [original]
+    original.options = original.settings
     original.enable_threads()
     duplicate = copy_pattern(original)
 
@@ -52,6 +56,7 @@ def test_pattern_copy_preserves_an_independent_threading_mode(copy_pattern) -> N
     assert duplicate._thread_mode_lock is not original._thread_mode_lock
     assert duplicate.thread_mode == original.thread_mode
     assert duplicate.search("word").group("word") == "word"
+    assert duplicate.options is duplicate.settings
     if copy_pattern is copy.deepcopy:
         assert duplicate.settings == [duplicate]
     else:

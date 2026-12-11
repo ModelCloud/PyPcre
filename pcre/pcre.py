@@ -14,7 +14,7 @@ from copy import deepcopy
 from functools import lru_cache
 from itertools import islice
 from threading import RLock, local
-from types import MethodType
+from types import MemberDescriptorType, MethodType
 from typing import Any, List
 
 import pcre_ext_c as _pcre2
@@ -529,22 +529,29 @@ class Pattern:
         return self._copy_pattern(memo)
 
     def _copy_pattern(self, memo: dict[int, Any] | None = None) -> Pattern:
-        # Use the default slot and dictionary state so subclass fields are
-        # included. The native program can be shared, but the lock cannot.
-        _, _, (attributes, slots), *_ = object.__reduce_ex__(self, 4)
+        # Include subclass state while sharing the immutable native program.
         duplicate = object.__new__(type(self))
-        prior_lock = slots.pop("_thread_mode_lock")
         duplicate._thread_mode_lock = RLock()
         if memo is not None:
             memo[id(self)] = duplicate
-            memo[id(prior_lock)] = duplicate._thread_mode_lock
+            memo[id(self._thread_mode_lock)] = duplicate._thread_mode_lock
             if self._is_c_pattern:
                 memo[id(self._pattern)] = self._pattern
-            attributes, slots = deepcopy((attributes, slots), memo)
+
+        attributes = getattr(self, "__dict__", None)
         if attributes is not None:
-            duplicate.__dict__.update(attributes)
-        for name, value in slots.items():
-            setattr(duplicate, name, value)
+            duplicate.__dict__.update(
+                deepcopy(attributes, memo) if memo is not None else attributes
+            )
+        for base in type(self).__mro__:
+            for slot in vars(base).values():
+                if not isinstance(slot, MemberDescriptorType) or slot is Pattern._thread_mode_lock:
+                    continue
+                try:
+                    value = slot.__get__(self)
+                except AttributeError:
+                    continue
+                slot.__set__(duplicate, deepcopy(value, memo) if memo is not None else value)
         return duplicate
 
     @property
