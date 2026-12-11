@@ -88,6 +88,9 @@ typedef struct {
     uint32_t ovec_count;
     Py_ssize_t public_pos;
     Py_ssize_t public_endpos;
+    /* Character indexes already resolved by a UTF-mode text iterator. */
+    Py_ssize_t group_zero_start;
+    Py_ssize_t group_zero_end;
     int subject_is_bytes;
     uint32_t replay_options;
     /* Exact pcre2_match() call that produced this snapshot: start offset,
