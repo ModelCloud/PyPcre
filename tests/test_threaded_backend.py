@@ -185,6 +185,34 @@ class TestThreadedBackend(unittest.TestCase):
         self.assertEqual([match.group() for match in matches], expected)
 
 
+    def test_parallel_map_runs_tiny_bounded_buffer_batches_inline(self):
+        pattern = pcre.compile(rb"\d+", Flag.THREADS)
+        subjects = [
+            (memoryview if index % 2 else bytearray)(f"row{index:02d} tail".encode())
+            for index in range(24)
+        ]
+        with mock.patch("pcre.pcre.ensure_thread_pool") as ensure_pool:
+            matches = pattern.parallel_map(subjects, max_workers=4, pos=3, endpos=5)
+        ensure_pool.assert_not_called()
+        self.assertEqual(
+            [match.group() for match in matches],
+            [f"{index:02d}".encode() for index in range(24)],
+        )
+        for match, subject in zip(matches, subjects):
+            self.assertIs(match.string, subject)
+
+    def test_parallel_map_counts_bytes_of_multibyte_views_for_tiny_limit(self):
+        self._skip_if_thread_barred()
+        pattern = pcre.compile(b"a", Flag.THREADS)
+        with memoryview(array("H", [0x6161] * 64)) as view:
+            subjects = [view] * 40
+            with mock.patch(
+                "pcre.pcre.ensure_thread_pool", wraps=thread_utils.ensure_thread_pool
+            ) as ensure_pool:
+                matches = pattern.parallel_map(subjects, max_workers=2, endpos=1)
+        ensure_pool.assert_called_once()
+        self.assertEqual([match.group() for match in matches], [b"a"] * 40)
+
     def test_parallel_findall_uses_literal_specializations(self):
         self._skip_if_thread_barred()
         subjects = ["token-id," * 1000 + str(index) for index in range(12)]

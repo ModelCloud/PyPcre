@@ -53,6 +53,26 @@ def test_nonliteral_capture_shapes_keep_native_findall(pattern):
     assert compiled.findall(subject) == re.compile(pattern).findall(subject)
 
 
+@pytest.mark.parametrize("source", [b"token", b"(token)", b"(token)(-)"])
+@pytest.mark.parametrize("buffer_type", [bytearray, memoryview])
+def test_literal_operations_on_builtin_binary_buffers(source, buffer_type):
+    original = b"token-token-and-token-"
+    subject = buffer_type(original)
+    pattern = pcre.compile(source)
+    matches = pattern.findall(subject)
+    assert matches == pattern.findall(original)
+    assert len(matches) == 3
+    assert all(value is matches[0] for value in matches)
+    assert pattern.findall(subject, pos=1, endpos=13) == pattern.findall(
+        original, pos=1, endpos=13
+    )
+
+    for count in (0, 2, -1):
+        assert pattern.split(subject, count) == pattern.split(original, count)
+        assert pattern.sub(b"id", subject, count) == pattern.sub(b"id", original, count)
+        assert pattern.subn(b"id", subject, count) == pattern.subn(b"id", original, count)
+
+
 def test_literal_capture_metadata_has_strict_size_bound():
     accepted = "x" * 64
     rejected = "x" * 65

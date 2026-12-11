@@ -914,54 +914,30 @@ class Pattern:
             not self._is_c_pattern or not subject.c_contiguous
         ):
             subject = subject.tobytes()
-        literal_capture = getattr(self, "_literal_findall", None)
         if (
-            getattr(self, "_is_c_pattern", False)
+            self._is_c_pattern
             and type(self) is Pattern
-            and literal_capture is not None
-            and type(subject) is type(literal_capture)
             and type(pos) is int
             and pos == 0
             and endpos is None
             and type(options) is int
             and options == 0
         ):
-            if type(subject) is str:
-                _validate_literal_subject(subject)
-            return [literal_capture] * subject.count(literal_capture)
-        literal_multi = getattr(self, "_literal_findall_multi", None)
-        if (
-            getattr(self, "_is_c_pattern", False)
-            and type(self) is Pattern
-            and literal_multi is not None
-            and type(subject) is type(literal_multi[0])
-            and type(pos) is int
-            and pos == 0
-            and endpos is None
-            and type(options) is int
-            and options == 0
-        ):
-            needle, groups = literal_multi
-            if type(subject) is str:
-                _validate_literal_subject(subject)
-            return [groups] * subject.count(needle)
-        literal_source = getattr(self, "_literal_split", None)
-        if (
-            getattr(self, "_is_c_pattern", False)
-            and type(self) is Pattern
-            and literal_source is not None
-            and type(subject) is type(literal_source)
-            and type(pos) is int
-            and pos == 0
-            and endpos is None
-            and type(options) is int
-            and options == 0
-        ):
-            if type(subject) is str:
-                _validate_literal_subject(subject)
-            if subject.find(literal_source[:1]) < 0:
-                return []
-            return [literal_source] * subject.count(literal_source)
+            literal = self._literal_findall
+            multi = self._literal_findall_multi
+            if multi is not None:
+                needle, values = multi
+            else:
+                needle = literal if literal is not None else self._literal_split
+                values = needle
+            if type(needle) is bytes and type(subject) in (bytearray, memoryview):
+                subject = prepare_subject(subject)
+            if needle is not None and type(subject) is type(needle):
+                if type(subject) is str:
+                    _validate_literal_subject(subject)
+                if literal is None and multi is None and subject.find(needle[:1]) < 0:
+                    return []
+                return [values] * subject.count(needle)
         backend_findall = getattr(self._pattern, "findall", None)
         if backend_findall is not None:
             compiled_end = -1 if endpos is None else resolve_endpos(subject, endpos)
@@ -1019,74 +995,63 @@ class Pattern:
         return results
 
     def split(self, subject: Any, maxsplit: Any = 0) -> List[Any]:
-        # A plain literal has exactly the same split semantics as the built-in
-        # immutable string/bytes splitter.  The immutable construction check
-        # restricts this to canonical patterns with default options.
         if (
             self._is_c_pattern
             and type(self) is Pattern
-            and type(subject) in (str, bytes)
             and type(maxsplit) is int
-            and type(subject) is type(self._literal_split)
         ):
-            # Python's explicit ``maxsplit=0`` means unlimited splitting for
-            # ``Pattern.split`` (unlike ``str.split(sep, 0)``).
-            if maxsplit < 0:
-                validate_count_size(maxsplit)
-                return [subject]
-            split_limit = -1 if maxsplit == 0 else maxsplit
-            if type(subject) is str:
-                _validate_literal_subject(subject)
-            return subject.split(self._literal_split, split_limit)
-
-        literal_capture = self._literal_findall
-        if (
-            self._is_c_pattern
-            and type(self) is Pattern
-            and literal_capture is not None
-            and type(subject) is type(literal_capture)
-            and type(maxsplit) is int
-            and type(self._pattern) is _C_PATTERN_TYPE
-            and _RAW_SPLIT_LITERAL_CAPTURE_FAST is not None
-        ):
-            return _RAW_SPLIT_LITERAL_CAPTURE_FAST(
-                self._pattern, subject, literal_capture, maxsplit
-            )
-
-        literal_multi = self._literal_findall_multi
-        if (
-            self._is_c_pattern
-            and type(self) is Pattern
-            and literal_multi is not None
-            and type(subject) is type(literal_multi[0])
-            and type(maxsplit) is int
-            and type(self._pattern) is _C_PATTERN_TYPE
-            and _RAW_SPLIT_LITERAL_CAPTURES_FAST is not None
-        ):
-            needle, groups = literal_multi
-            return _RAW_SPLIT_LITERAL_CAPTURES_FAST(
-                self._pattern, subject, needle, groups, maxsplit
-            )
-
-        # The common immutable/default shape can go straight to the C splitter.
-        # Keep subclasses, buffer exporters, and non-default limits on the
-        # compatibility path so their coercion and override semantics remain
-        # unchanged.
-        if (
-            self._is_c_pattern
-            and type(self) is Pattern
-            and type(subject) in (str, bytes)
-            and type(maxsplit) is int
-            and maxsplit == 0
-        ):
-            if (
-                type(self._pattern) is _C_PATTERN_TYPE
-                and _RAW_SPLIT_FAST is not None
+            literal = self._literal_split
+            if type(subject) in (bytearray, memoryview) and (
+                type(literal) is bytes
+                or type(self._literal_findall) is bytes
+                or (
+                    self._literal_findall_multi is not None
+                    and type(self._literal_findall_multi[0]) is bytes
+                )
             ):
-                return _RAW_SPLIT_FAST(self._pattern, subject, 0)
-            fast_split = getattr(self._pattern, "_split_fast", None)
-            if fast_split is not None:
-                return fast_split(subject, 0)
+                subject = prepare_subject(subject)
+
+            if literal is not None and type(subject) is type(literal):
+                if maxsplit < 0:
+                    validate_count_size(maxsplit)
+                    return [subject]
+                if type(subject) is str:
+                    _validate_literal_subject(subject)
+                # Zero means unlimited splits in Pattern.split.
+                return subject.split(literal, -1 if maxsplit == 0 else maxsplit)
+
+            literal_capture = self._literal_findall
+            if (
+                literal_capture is not None
+                and type(subject) is type(literal_capture)
+                and type(self._pattern) is _C_PATTERN_TYPE
+                and _RAW_SPLIT_LITERAL_CAPTURE_FAST is not None
+            ):
+                return _RAW_SPLIT_LITERAL_CAPTURE_FAST(
+                    self._pattern, subject, literal_capture, maxsplit
+                )
+
+            literal_multi = self._literal_findall_multi
+            if (
+                literal_multi is not None
+                and type(subject) is type(literal_multi[0])
+                and type(self._pattern) is _C_PATTERN_TYPE
+                and _RAW_SPLIT_LITERAL_CAPTURES_FAST is not None
+            ):
+                needle, groups = literal_multi
+                return _RAW_SPLIT_LITERAL_CAPTURES_FAST(
+                    self._pattern, subject, needle, groups, maxsplit
+                )
+
+            if type(subject) in (str, bytes) and maxsplit == 0:
+                if (
+                    type(self._pattern) is _C_PATTERN_TYPE
+                    and _RAW_SPLIT_FAST is not None
+                ):
+                    return _RAW_SPLIT_FAST(self._pattern, subject, 0)
+                fast_split = getattr(self._pattern, "_split_fast", None)
+                if fast_split is not None:
+                    return fast_split(subject, 0)
 
         subject = prepare_subject(subject)
         limit = normalise_count(maxsplit)
@@ -1169,14 +1134,20 @@ class Pattern:
         if (
             type(self) is Pattern
             and literal_replace is not None
-            and type(subject) is type(literal_replace)
-            and type(repl) is type(subject)
+            and type(repl) is type(literal_replace)
+            and (
+                type(subject) is type(repl)
+                or (type(repl) is bytes and type(subject) in (bytearray, memoryview))
+            )
             and type(count) is int
             and ("\\" not in repl if type(repl) is str else b"\\" not in repl)
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
             if type(subject) is str:
                 _validate_literal_subject(subject)
+            elif type(subject) is not bytes:
+                validate_count_size(count)
+                subject = prepare_subject(subject)
             if count < 0:
                 validate_count_size(count)
                 return subject
@@ -1229,15 +1200,18 @@ class Pattern:
 
     def subn(self, repl: Any, subject: Any, count: Any = 0) -> tuple[Any, int]:
         # Plain literal patterns with literal replacements can use the built-in
-        # immutable replace/count primitives.  This is safe only for canonical
-        # exact text/bytes values and preserves Python's count mapping (zero
-        # means unlimited replacement while negative counts perform none).
+        # immutable replace/count primitives after snapshotting built-in buffers.
+        # Preserve Python's count mapping (zero means unlimited replacement
+        # while negative counts perform none).
         if (
             self._is_c_pattern
             and type(self) is Pattern
             and self._literal_replace is not None
-            and type(subject) is type(self._literal_replace)
-            and type(repl) is type(subject)
+            and type(repl) is type(self._literal_replace)
+            and (
+                type(subject) is type(repl)
+                or (type(repl) is bytes and type(subject) in (bytearray, memoryview))
+            )
             and type(count) is int
             and ("\\" not in repl if type(repl) is str else b"\\" not in repl)
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
@@ -1246,6 +1220,8 @@ class Pattern:
                 _validate_literal_subject(subject)
             literal_replace = self._literal_replace
             validate_count_size(count)
+            if type(subject) not in (str, bytes):
+                subject = prepare_subject(subject)
             if count < 0:
                 return subject, 0
             width = len(literal_replace)
@@ -2169,6 +2145,22 @@ def _should_use_auto_threads(subjects: list[Any]) -> bool:
     return False
 
 
+def _small_map_is_inline(subjects: list[Any], *, exact_text: bool) -> bool:
+    # Keep the inexpensive size estimate separate from native-call eligibility.
+    if not exact_text and any(
+        type(subject) not in (str, bytes, bytearray, memoryview) for subject in subjects
+    ):
+        return False
+    length = len if exact_text else _subject_length
+    try:
+        return sum(map(length, subjects)) <= 4096 or (
+            len(subjects) <= 8 and max(map(length, subjects)) <= 4096
+        )
+    except ValueError:
+        # A released view has no length. Keep ordinary matching and error order.
+        return False
+
+
 def _parallel_chunk_ranges(
     materials: list[Any], task_count: int, *, balance_by_length: bool
 ) -> list[tuple[int, int]]:
@@ -2270,18 +2262,13 @@ def parallel_map(
     if (
         mode == _THREAD_MODE_ENABLED
         and canonical_lookup
-        and native_text_lookup
         and len(materials) <= 64
+        and _small_map_is_inline(materials, exact_text=native_text_lookup)
     ):
-        # Keep the original small-batch policy and extend it to more rows
-        # when the aggregate input is tiny enough that dispatch dominates.
-        if sum(map(len, materials)) <= 4096 or (
-            len(materials) <= 8 and max(map(len, materials)) <= 4096
-        ):
-            return [
-                bound_method(subject, pos=pos, endpos=endpos, options=options)
-                for subject in materials
-            ]
+        return [
+            bound_method(subject, pos=pos, endpos=endpos, options=options)
+            for subject in materials
+        ]
 
     if mode == _THREAD_MODE_AUTO and not _should_use_auto_threads(materials):
         return [
