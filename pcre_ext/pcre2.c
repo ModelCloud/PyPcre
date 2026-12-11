@@ -5868,7 +5868,8 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
         engine_compile_options &= ~PCRE2_NO_UTF_CHECK;
     }
 
-    jit = jit && jit_host_available();
+    int jit_unavailable = jit && !jit_host_available();
+    jit = jit && !jit_unavailable;
 
     /* On runtimes whose JIT start-of-match optimization loses matches
      * (PCRE2 10.46/10.47, see jit_start_optimize_broken), compile
@@ -5894,6 +5895,16 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
         raise_pcre_error("compile", error_code, error_offset);
         Py_DECREF(pattern_bytes);
         return NULL;
+    }
+
+    if (jit_unavailable) {
+        if (jit_explicit) {
+            pcre2_code_free(code);
+            Py_DECREF(pattern_bytes);
+            raise_pcre_error("jit_compile", PCRE2_ERROR_JIT_BADOPTION, 0);
+            return NULL;
+        }
+        jit_warn_unavailable();
     }
 
     /*
@@ -6012,7 +6023,7 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
         jit_guard_release();
         if (jit_rc == 0) {
             pattern_jit_set(pattern, 1);
-        } else if (jit_rc == PCRE2_ERROR_JIT_BADOPTION) {
+        } else if (!jit_explicit && jit_rc == PCRE2_ERROR_JIT_BADOPTION) {
             pattern_jit_set(pattern, 0);
 #ifdef PCRE2_ERROR_JIT_UNSUPPORTED
         } else if (!jit_explicit && jit_rc == PCRE2_ERROR_JIT_UNSUPPORTED) {
@@ -6110,11 +6121,13 @@ Pattern_compile_cached(PyObject *pattern_obj, uint32_t flags, int jit, int jit_e
 static PyObject *
 module_compile(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kwargs)
 {
-    static char *kwlist[] = {"pattern", "flags", "jit", NULL};
+    static char *kwlist[] = {"pattern", "flags", "jit", "_jit_required", NULL};
     PyObject *pattern = NULL;
     PyObject *flags_obj = NULL;
     PyObject *jit_obj = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O$O", kwlist, &pattern, &flags_obj, &jit_obj)) {
+    int jit_required = 1;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O$Op", kwlist,
+                                     &pattern, &flags_obj, &jit_obj, &jit_required)) {
         return NULL;
     }
 
@@ -6130,7 +6143,7 @@ module_compile(PyObject *Py_UNUSED(module), PyObject *args, PyObject *kwargs)
         return NULL;
     }
 
-    PatternObject *compiled = Pattern_compile_cached(pattern, flags, jit, jit_explicit);
+    PatternObject *compiled = Pattern_compile_cached(pattern, flags, jit, jit_explicit && jit_required);
     return (PyObject *)compiled;
 }
 

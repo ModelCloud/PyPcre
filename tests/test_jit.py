@@ -14,7 +14,7 @@ _BAD_OPTION_SENTINEL = 0xFFFFFFFF
 
 @pytest.fixture
 def require_jit_backend():
-    if not pcre.compile("a", flags=Flag.JIT).jit:
+    if not pcre.compile("a").jit:
         pytest.skip("PCRE2 JIT support unavailable on this platform")
     yield
 
@@ -34,7 +34,7 @@ def _make_fake_cpattern(pattern_text: str, flags: int, jit: bool):
 def test_flag_jit_forces_enable(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured["jit"] = jit
         return wrapper(_make_fake_cpattern(pattern, flags, jit))
 
@@ -52,7 +52,7 @@ def test_flag_jit_forces_enable(monkeypatch):
 def test_flag_no_jit_disables_when_default_enabled(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured["jit"] = jit
         return wrapper(_make_fake_cpattern(pattern, flags, jit))
 
@@ -98,7 +98,7 @@ def test_default_follows_configure(monkeypatch):
     captured = {}
     configure_calls = []
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured["jit"] = jit
         return wrapper(_make_fake_cpattern(pattern, flags, jit))
 
@@ -144,7 +144,7 @@ def test_existing_pattern_with_jit_flag_raises(monkeypatch):
 def test_flag_no_jit_does_not_change_global_default(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured.setdefault("jits", []).append(jit)
         return wrapper(_make_fake_cpattern(pattern, flags, jit))
 

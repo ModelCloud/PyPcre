@@ -180,7 +180,7 @@ def test_jit_capability_is_shared_and_warns_once():
 
         def compile_and_match(index):
             text = f"token{index}"
-            pattern = pcre.compile(text, flags=pcre.Flag.JIT)
+            pattern = pcre.compile(text)
             assert pattern.fullmatch(text)
             test_abi_compiles_and_matches(text.encode() + rb"|\p{L}+")
             return pattern.jit

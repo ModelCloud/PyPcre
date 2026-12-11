@@ -115,7 +115,7 @@ def test_compile_wraps_cpattern(monkeypatch):
 def test_compile_uses_cached_compile(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured["args"] = (pattern, flags, wrapper)
         fake_cpattern = types.SimpleNamespace(
             pattern=pattern,
@@ -144,7 +144,7 @@ def test_compile_uses_cached_compile(monkeypatch):
 def test_compile_accepts_iterable_flags(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured["flags"] = flags
         fake_cpattern = types.SimpleNamespace(
             pattern=pattern,
@@ -183,7 +183,7 @@ def test_compile_accepts_iterable_flags(monkeypatch):
 def test_compile_converts_regex_compat_sequences(pattern, expected, monkeypatch):
     captured = {}
 
-    def fake_cached(pattern_value, flags, wrapper, *, jit):
+    def fake_cached(pattern_value, flags, wrapper, *, jit, jit_required=True):
         captured["pattern"] = pattern_value
         fake_cpattern = types.SimpleNamespace(
             pattern=pattern_value,
@@ -207,7 +207,7 @@ def test_compile_converts_regex_compat_sequences(pattern, expected, monkeypatch)
 def test_compile_leaves_brace_style_unicode_escape(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern_value, flags, wrapper, *, jit):
+    def fake_cached(pattern_value, flags, wrapper, *, jit, jit_required=True):
         captured["pattern"] = pattern_value
         fake_cpattern = types.SimpleNamespace(
             pattern=pattern_value,
@@ -239,7 +239,7 @@ def test_compile_rejects_out_of_range_unicode_escape():
 def test_compile_uses_global_regex_compat(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern_value, flags, wrapper, *, jit):
+    def fake_cached(pattern_value, flags, wrapper, *, jit, jit_required=True):
         captured["pattern"] = pattern_value
         fake_cpattern = types.SimpleNamespace(
             pattern=pattern_value,
@@ -294,7 +294,7 @@ def test_compile_rejects_non_int_iterable_flags():
 def test_template_delegates_to_compile_without_template_bits(monkeypatch):
     captured = {}
 
-    def fake_cached(pattern, flags, wrapper, *, jit):
+    def fake_cached(pattern, flags, wrapper, *, jit, jit_required=True):
         captured["flags"] = flags
         fake_cpattern = types.SimpleNamespace(
             pattern=pattern,
@@ -647,7 +647,7 @@ def test_cached_compile_enforces_cache_limit(monkeypatch):
         first = cache_mod.cached_compile("a", 0, wrapper, jit=False)
         second = cache_mod.cached_compile("b", 0, wrapper, jit=False)
 
-        assert list(cache_mod._THREAD_LOCAL.pattern_cache.keys()) == [("b", 0, False)]
+        assert list(cache_mod._THREAD_LOCAL.pattern_cache.keys()) == [("b", 0, False, False)]
 
         third = cache_mod.cached_compile("a", 0, wrapper, jit=False)
 

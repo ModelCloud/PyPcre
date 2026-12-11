@@ -352,7 +352,10 @@ the conversion without repeating the flag.
 ### Optional runtime controls 🎛️
 
 - ⚙️ `pcre.configure(jit=False)` disables JIT globally. `Flag.JIT` and
-  `Flag.NO_JIT` let you override that per pattern.
+  `Flag.NO_JIT` let you override that per pattern. When JIT is unavailable,
+  default compilation falls back to interpreted matching and emits one warning
+  per process on the first fallback. An explicit `Flag.JIT` request raises
+  `PcreError` if the host cannot provide JIT.
 - 🧹 `pcre.set_cache_limit()`, `pcre.get_cache_limit()`, and `pcre.clear_cache()`
   control every high-level compile/template helper cache in the active context.
   A zero limit disables them, and `None` uses a 256-entry hard safety ceiling

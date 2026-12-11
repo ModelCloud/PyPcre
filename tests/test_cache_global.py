@@ -146,7 +146,7 @@ def test_global_cache_shares_only_immutable_code_between_thread_policies() -> No
         barrier = threading.Barrier(2)
         def worker(flag):
             barrier.wait(timeout=5)
-            pattern = pcre.compile("shared-policy", flags=int(flag))
+            pattern = pcre.compile("shared-policy", flags=int(flag | pcre.Flag.NO_JIT))
             return id(pattern), id(pattern._pattern), pattern.thread_mode
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
