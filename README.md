@@ -337,6 +337,8 @@ The [`regex`](https://pypi.org/project/regex/) package interprets
 hexadecimal escapes to use the `\x{...}` form. Enable `Flag.COMPAT_UNICODE_ESCAPE` to
 translate those escapes automatically when compiling patterns. Escapes inside
 `\Q...\E` literal text and extended-mode comments retain their original spelling.
+With `Flag.ALT_BSUX`, the translator emits octal escapes because that option
+changes the meaning of braced hexadecimal escapes.
 
 ```python
 from pcre import compile, Flag

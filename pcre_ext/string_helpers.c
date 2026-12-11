@@ -800,12 +800,22 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
                             memcpy(out, p, slash_count - 1);
                             out += slash_count - 1;
                         }
-                        *out++ = '\\';
-                        *out++ = 'x';
-                        *out++ = '{';
-                        memcpy(out, run_end + 1, (size_t)hex_len);
-                        out += hex_len;
-                        *out++ = '}';
+                        if ((options & PCRE2_ALT_BSUX) != 0) {
+                            /* ALT_BSUX treats braced hex escapes literally.
+                             * Octal spelling preserves one atom in any context. */
+                            char octal_escape[sizeof("\\o{4177777}")];
+                            PyOS_snprintf(octal_escape, sizeof(octal_escape), "\\o{%o}", codepoint);
+                            size_t length = strlen(octal_escape);
+                            memcpy(out, octal_escape, length);
+                            out += length;
+                        } else {
+                            *out++ = '\\';
+                            *out++ = 'x';
+                            *out++ = '{';
+                            memcpy(out, run_end + 1, (size_t)hex_len);
+                            out += hex_len;
+                            *out++ = '}';
+                        }
                         p = run_end + 1 + hex_len;
                         modified = 1;
                         continue;

@@ -4,6 +4,7 @@
 import pytest
 
 import pcre
+from pcre import pcre as core
 import pcre_ext_c as raw
 
 
@@ -35,3 +36,26 @@ def test_unicode_compatibility_translates_only_active_escapes(pattern, expected,
 def test_unicode_escape_translator_preserves_literal_mode():
     pattern = r"\U00110000"
     assert raw.translate_unicode_escapes(pattern, raw.PCRE2_LITERAL) == pattern
+
+
+@pytest.mark.parametrize(
+    ("source", "subject"),
+    [
+        (r"\u0061", "a"),
+        (r"\U0010FFFF", "\U0010FFFF"),
+        (r"[\u0023-\u002d]", "-"),
+        (r"(?x)\u0023\u0020\U0001F600+", "# 😀😀"),
+    ],
+)
+def test_unicode_compatibility_combines_with_alt_bsux(source, subject):
+    flags = pcre.Flag.ALT_BSUX | pcre.Flag.COMPAT_UNICODE_ESCAPE
+    assert pcre.fullmatch(source, subject, flags)
+
+
+def test_global_unicode_compatibility_combines_with_alt_bsux():
+    previous = core._DEFAULT_COMPAT_REGEX
+    pcre.configure(compat_regex=True)
+    try:
+        assert pcre.fullmatch(r"\U000003c0", "π", pcre.Flag.ALT_BSUX)
+    finally:
+        pcre.configure(compat_regex=previous)
