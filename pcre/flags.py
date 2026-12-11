@@ -38,7 +38,9 @@ class Flag(IntFlag):
     """Compile: Permit empty character classes ([]), which match no character.
 Execute alias Flag.NOTBOL: Treat the current match position as not being at the start of a line."""
     ALT_BSUX: int = 0x00000002
-    """Compile: Interpret \\u, \\U, and \\x using ECMAScript-style escape rules.
+    """Compile: Recognize \\u followed by four hex digits and \\x followed by two.
+Otherwise \\u and \\x match literal letters. \\U also matches a literal U. Use
+Flag.COMPAT_UNICODE_ESCAPE for Python-style uppercase U escapes.
 Execute alias Flag.NOTEOL: Treat the subject as not ending at the logical end of line."""
     AUTO_CALLOUT: int = 0x00000004
     """Compile: Automatically insert callouts numbered 255 before each pattern item.

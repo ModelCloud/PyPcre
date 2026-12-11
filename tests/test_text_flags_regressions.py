@@ -42,3 +42,28 @@ def test_python_partial_match_flags_report_exceptions(flag):
         pattern.search("ab", options=flag)
     with pytest.raises(pcre.PcreErrorBadoption):
         pattern.fullmatch("ab", options=flag)
+
+
+@pytest.mark.parametrize("method", ["match", "search", "fullmatch", "findall", "finditer", "split"])
+def test_effective_non_utf_mode_rejects_non_ascii_text(method):
+    compiled = pcre.compile(".", pcre.Flag.NO_UTF)
+    with pytest.raises(pcre.PcreErrorUtfIsDisabled):
+        result = getattr(compiled, method)("é")
+        if method == "finditer":
+            list(result)
+    assert compiled.fullmatch("a").span() == (0, 1)
+
+
+def test_utf_opt_in_and_byte_matches_still_work_with_no_utf_defaults():
+    for source, flags in (
+        ("(*UTF).", pcre.Flag.NO_UTF),
+        (".", pcre.Flag.NO_UTF | pcre.Flag.UTF),
+    ):
+        assert pcre.compile(source, flags).fullmatch("é").group() == "é"
+    assert pcre.compile(b".", pcre.Flag.NO_UTF).findall("é".encode()) == [b"\xc3", b"\xa9"]
+
+
+def test_native_text_pattern_without_utf_rejects_non_ascii_substitution():
+    compiled = pcre.pcre_ext_c.compile(".", jit=False)
+    with pytest.raises(pcre.PcreErrorUtfIsDisabled):
+        compiled.substitute("é", replacement="x", count=0)
