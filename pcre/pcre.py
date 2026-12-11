@@ -1409,7 +1409,7 @@ class Pattern:
         last_end = 0
 
         finditer = self.finditer
-        if (
+        use_snapshot = (
             callable_repl
             and original_subject is not subject
             and _RAW_FINDITER_SNAPSHOT is not None
@@ -1417,11 +1417,15 @@ class Pattern:
             and type(finditer) is MethodType
             and finditer.__self__ is self
             and finditer.__func__ is _CANONICAL_FINDITER
+        )
+        # The loop owns the iterator so a saved callback traceback cannot
+        # keep its native scratch allocation checked out after failure.
+        for match_obj in islice(
+            _RAW_FINDITER_SNAPSHOT(self._pattern, subject, original_subject, self)
+            if use_snapshot
+            else finditer(subject),
+            limit,
         ):
-            matches = _RAW_FINDITER_SNAPSHOT(self._pattern, subject, original_subject, self)
-        else:
-            matches = finditer(subject)
-        for match_obj in islice(matches, limit):
             start, end = match_obj.span()
             parts.append(
                 coerce_subject_slice(

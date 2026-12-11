@@ -438,3 +438,25 @@ def test_failed_configuration_does_not_leave_unpublished_compatibility_state() -
             pcre.compile(r"\u0061")
     finally:
         pcre.configure(jit=original[0], compat_regex=original[1])
+
+
+@pytest.mark.parametrize("subject", ["123 456", bytearray(b"123 456")])
+def test_substitution_callback_traceback_does_not_keep_iterator_scratch(subject):
+    source = "[0-9]+" if isinstance(subject, str) else b"[0-9]+"
+    try:
+        pattern = pcre.compile(source, pcre.Flag.JIT)
+    except pcre.PcreErrorJitBadoption:
+        pytest.skip("requires JIT")
+
+    pcre_ext_c.clear_match_data_cache()
+    pcre_ext_c.clear_jit_stack_cache()
+
+    def reject(match):
+        assert match.string is subject
+        raise ValueError("callback failed")
+
+    with pytest.raises(ValueError, match="callback failed") as saved:
+        pattern.subn(reject, subject)
+    assert saved.value.__traceback__ is not None
+    assert pcre_ext_c.get_match_data_cache_count() == 1
+    assert pcre_ext_c.get_jit_stack_cache_count() == 1
