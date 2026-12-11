@@ -311,6 +311,12 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
 
     extra_link_args = filter_with_real_path(extra_link_args)
     extra_link_args.extend(shlex.split(os.environ.get("PYPCRE_LDFLAGS", "")))
+    if sys.platform == "darwin" and (target := os.environ.get("MACOSX_DEPLOYMENT_TARGET")):
+        # Python may hardcode its own deployment flag in the compiler command.
+        # Use the requested target for both halves of the extension build.
+        deployment_flag = f"-mmacosx-version-min={target}"
+        extra_compile_args.append(deployment_flag)
+        extra_link_args.append(deployment_flag)
     config = {
         "include_dirs": include_dirs,
         "library_dirs": library_dirs,

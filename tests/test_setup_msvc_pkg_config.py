@@ -247,3 +247,15 @@ def test_relative_cmake_is_resolved_before_switching_directories(monkeypatch, tm
     expected = str(Path.cwd() / "cmake-wrapper")
     assert setup_utils._resolve_cmake_executable() == expected
     assert run.call_args.args[0] == [expected, "--version"]
+
+
+
+def test_macos_config_uses_requested_deployment_target(monkeypatch, setup_module):
+    monkeypatch.setattr(setup_module.sys, "platform", "darwin")
+    monkeypatch.setattr(setup_module, "run_pkg_config", lambda argument: [])
+    monkeypatch.setenv("MACOSX_DEPLOYMENT_TARGET", "13.3")
+
+    config = setup_module.collect_build_config()
+
+    assert config["extra_compile_args"][-1] == "-mmacosx-version-min=13.3"
+    assert config["extra_link_args"][-1] == "-mmacosx-version-min=13.3"
