@@ -245,8 +245,10 @@ numbers = pattern.findall(b"line 1\nline 22")
   compatibility aliases.
 - Contiguous buffer-protocol subjects (`mmap.mmap`, `bytearray`, `array.array`,
   `memoryview`) are matched over their raw bytes, including multi-byte array
-  elements. Substitution callbacks can return `None` to delete a match or a
-  contiguous buffer to replace a bytes match. Each call takes an immutable
+  elements. For matching directly against these buffers, `Match.string`
+  returns the original subject and capture values come from a snapshot.
+  Substitution callbacks can return `None` to delete a match or a contiguous
+  buffer to replace a bytes match. Each call takes an immutable
   snapshot of the buffer before matching, so concurrent writers (or another
   process writing a shared mapping) cannot corrupt a match in progress. That
   snapshot is a full copy: searching a 200 MB `mmap` allocates 200 MB per call.

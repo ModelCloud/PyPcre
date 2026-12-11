@@ -378,6 +378,36 @@ def test_match_attributes_bytes():
     assert match.expand(br"[\1\2]") == b"[ab]"
 
 
+@pytest.mark.parametrize("method", ["match", "search", "fullmatch", "finditer"])
+def test_contiguous_memoryview_match_retains_subject(method):
+    subject = memoryview(bytearray(b"abc")).cast("B", shape=[1, 3])
+    source = br"a(?P<middle>b)c"
+    compiled = pcre.compile(source)
+    expected = getattr(re.compile(source), method)(subject, 0, 3)
+    matches = (
+        getattr(compiled, method)(subject, 0, 3),
+        getattr(pcre, method)(source, subject),
+    )
+    if method == "finditer":
+        expected = next(expected)
+        matches = tuple(next(iterator) for iterator in matches)
+    assert expected.string is subject
+    subject[0, 1] = ord("x")
+    for match in matches:
+        assert match.string is subject
+        assert match.group("middle") == b"b"
+        assert match.regs == expected.regs
+        assert match.endpos == 3
+
+
+def test_memoryview_findall_and_noncontiguous_views():
+    source = br"a(b)c"
+    subject = memoryview(b"a-b-c-")
+    assert pcre.findall(source, subject) == []
+    assert pcre.findall(source, subject[::2]) == [b"b"]
+    assert pcre.search(source, subject[::2]).group() == b"abc"
+
+
 def test_pattern_methods_accept_positional_pos_like_re():
     text = "abcabc"
     expected_pattern = re.compile("b")
