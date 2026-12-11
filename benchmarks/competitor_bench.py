@@ -38,29 +38,35 @@ def _best_ms(fn: Any, runs: int = 7, setup: Any | None = None) -> float:
 def _make_text(kind: str, n: int) -> str:
     if kind == "log":
         levels = ["INFO", "DEBUG", "WARN", "ERROR"]
-        lines = [f"2025-01-01 12:00:00 {levels[i % 4]} message {i} details here" for i in range(n)]
+        lines = [f"{levels[i % 4]} 2025-01-01 12:00:00 message {i} details here" for i in range(n)]
         return "\n".join(lines) + "\n"
     if kind == "names":
-        lines = [f"First{i} Last{i} <email{i}@example.com>" for i in range(n)]
+        lines = [f"Alice Johnson <email{i}@example.com>" for i in range(n)]
         return "\n".join(lines) + "\n"
     if kind == "lookaround":
         return " ".join(
-            ["foo bar" if i % 3 == 0 else "baz" if i % 3 == 1 else "other" for i in range(n)]
+            ["foobar" if i % 3 == 0 else "baz" if i % 3 == 1 else "other" for i in range(n)]
         )
     raise ValueError(kind)
 
 
-def _bench(label: str, pattern: str, text: str, flags: int = 0, pcre_flags: int = 0) -> dict[str, float | None]:
+def _bench(
+    label: str, pattern: str, text: str, expected_count: int,
+    flags: int = 0, pcre_flags: int = 0,
+) -> dict[str, float | str | None]:
     re_pat = stdlib_re.compile(pattern, flags)
     re_fn = lambda: re_pat.findall(text)  # noqa: E731
+    assert len(re_fn()) == expected_count, label
     re_time = _best_ms(re_fn)
 
     regex_time: float | None = None
     if regex is not None:
         regex_pat = regex.compile(pattern, flags)
+        assert len(regex_pat.findall(text)) == expected_count, label
         regex_time = _best_ms(lambda: regex_pat.findall(text))
 
     pc_pat = pcre.compile(pattern, pcre_flags)
+    assert len(pc_pat.findall(text)) == expected_count, label
     pc_time = _best_ms(lambda: pc_pat.findall(text))
 
     return {
@@ -80,6 +86,7 @@ def main() -> int:
         "Extract WARN/ERROR lines",
         r"^(?:WARN|ERROR).*?$",
         log_text,
+        expected_count=50_000,
         flags=stdlib_re.MULTILINE,
         pcre_flags=pcre.Flag.MULTILINE,
     ))
@@ -90,6 +97,7 @@ def main() -> int:
         "Full-name per line",
         r"^[A-Z][a-z]+ [A-Z][a-z]+",
         name_text,
+        expected_count=100_000,
         flags=stdlib_re.MULTILINE,
         pcre_flags=pcre.Flag.MULTILINE,
     ))
@@ -100,6 +108,7 @@ def main() -> int:
         "Lookbehind + negative lookahead",
         r"(?:(?<=foo)bar|baz)(?!qux)",
         look_text,
+        expected_count=66_667,
     ))
 
     # Print a table.

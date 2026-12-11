@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import re as stdlib_re
-import statistics
 import sys
 import time
 from typing import Any
@@ -43,20 +42,20 @@ def _make_text(kind: str, n: int) -> str:
     if kind == "log":
         levels = ["INFO", "DEBUG", "WARN", "ERROR"]
         lines = [
-            f"2025-01-01 12:00:00 {levels[i % 4]} message {i} details here"
+            f"{levels[i % 4]} 2025-01-01 12:00:00 message {i} details here"
             for i in range(n)
         ]
         return "\n".join(lines) + "\n"
     if kind == "names":
-        lines = [f"First{i} Last{i} <email{i}@example.com>" for i in range(n)]
+        lines = [f"Alice Johnson <email{i}@example.com>" for i in range(n)]
         return "\n".join(lines) + "\n"
     raise ValueError(kind)
 
 
 def _chunk(text: str, chunks: int) -> list[str]:
-    size = len(text) // chunks
+    lines = text.splitlines(keepends=True)
     return [
-        text[i * size : (i + 1) * size if i < chunks - 1 else len(text)]
+        "".join(lines[i * len(lines) // chunks : (i + 1) * len(lines) // chunks])
         for i in range(chunks)
     ]
 
@@ -65,6 +64,7 @@ def _bench(
     label: str,
     pattern: str,
     text: str,
+    expected_count: int,
     flags: int = 0,
     pcre_flags: int = 0,
 ) -> dict[str, Any]:
@@ -90,8 +90,11 @@ def _bench(
             with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as executor:
                 return list(executor.map(rx_pat.findall, chunks))
 
+        assert sum(map(len, _regex_fn())) == expected_count, label
         regex_time = _best_ms(_regex_fn)
 
+    assert sum(map(len, _pc_fn())) == expected_count, label
+    assert sum(map(len, _re_fn())) == expected_count, label
     return {
         "label": label,
         "pcre": _best_ms(_pc_fn),
@@ -106,6 +109,7 @@ def main() -> int:
             "Extract WARN/ERROR lines",
             r"^(?:WARN|ERROR).*?$",
             _make_text("log", 100_000),
+            expected_count=50_000,
             flags=stdlib_re.MULTILINE,
             pcre_flags=Flag.MULTILINE,
         ),
@@ -113,6 +117,7 @@ def main() -> int:
             "Per-line full-name extraction",
             r"^[A-Z][a-z]+ [A-Z][a-z]+",
             _make_text("names", 100_000),
+            expected_count=100_000,
             flags=stdlib_re.MULTILINE,
             pcre_flags=Flag.MULTILINE,
         ),
