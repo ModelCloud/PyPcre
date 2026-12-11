@@ -54,6 +54,7 @@ typedef struct {
     int jit_start_optimize_disabled;
     uint32_t capture_count;
     int pattern_is_bytes;
+    int has_duplicate_names;
 #if defined(PCRE_EXT_HAVE_ATOMICS)
     ATOMIC_VAR(int) jit_enabled;
     ATOMIC_VAR(pcre2_match_data *) cached_match_data;

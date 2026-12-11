@@ -313,9 +313,8 @@ def _normalise_flags(flags: FlagInput) -> int:
 def _pcre2_replacement_from_parsed(parsed: Any, is_bytes: bool) -> Any:
     """Convert a parsed Python replacement template to a PCRE2 replacement string.
 
-    Group references are emitted as ``${n}``: PCRE2 only accepts ``\\g<n>`` in
-    replacement strings from 10.44 onwards, while ``${n}`` works on every
-    supported runtime.  Literal text is escaped so ``$`` and ``\\`` stay literal.
+    Emit references as ``${n}`` or ``${name}``, supported by every PCRE2 runtime
+    we support. Escape literal dollar signs and backslashes.
     """
 
     if (
@@ -330,7 +329,7 @@ def _pcre2_replacement_from_parsed(parsed: Any, is_bytes: bool) -> Any:
             parts = []
             for i, lit in enumerate(literals):
                 if i in slot_to_group:
-                    parts.append(("${" + str(slot_to_group[i]) + "}").encode("ascii"))
+                    parts.append(("${" + str(slot_to_group[i]) + "}").encode("utf-8"))
                 if lit is not None:
                     parts.append(lit.replace(b"\\", b"\\\\").replace(b"$", b"$$"))
             return b"".join(parts)
@@ -347,7 +346,7 @@ def _pcre2_replacement_from_parsed(parsed: Any, is_bytes: bool) -> Any:
         parts = []
         for item in parsed:
             if isinstance(item, int):
-                parts.append(("${" + str(item) + "}").encode("ascii"))
+                parts.append(("${" + str(item) + "}").encode("utf-8"))
             else:
                 parts.append(item.replace(b"\\", b"\\\\").replace(b"$", b"$$"))
         return b"".join(parts)
@@ -525,6 +524,10 @@ class Pattern:
     @property
     def groupindex(self) -> Mapping[str, int]:
         return self._pattern.groupindex
+
+    @property
+    def _has_duplicate_names(self) -> bool:
+        return getattr(self._pattern, "_has_duplicate_names", False)
 
     @property
     def flags(self) -> int:
@@ -1272,7 +1275,11 @@ class Pattern:
                         else:
                             parsed_template = _parser.parse_template(
                                 template,
-                                TemplatePatternStub(self.groups, self.groupindex),
+                                TemplatePatternStub(
+                                    self.groups,
+                                    self.groupindex,
+                                    preserve_names=self._has_duplicate_names,
+                                ),
                             )
                             pcre2_repl = _pcre2_replacement_from_parsed(
                                 parsed_template, subject_is_bytes
@@ -1310,7 +1317,11 @@ class Pattern:
                     else:
                         parsed_template = _parser.parse_template(
                             template,
-                            TemplatePatternStub(self._groups_hint, self.groupindex),
+                            TemplatePatternStub(
+                                self._groups_hint,
+                                self.groupindex,
+                                preserve_names=self._has_duplicate_names,
+                            ),
                         )
                 except (ValueError, _std_re.error, IndexError) as exc:
                     raise PcreError(str(exc)) from exc
@@ -1333,7 +1344,9 @@ class Pattern:
                         parsed_template = _parser.parse_template(
                             template,
                             TemplatePatternStub(
-                                len(match_obj.groups()), self.groupindex
+                                len(match_obj.groups()),
+                                self.groupindex,
+                                preserve_names=self._has_duplicate_names,
                             ),
                         )
                     except (ValueError, _std_re.error, IndexError) as exc:
@@ -1401,7 +1414,11 @@ def _replacement_parts_uncached(
 ) -> tuple[Any, Any]:
     parsed = _parser.parse_template(
         template,
-        TemplatePatternStub(pattern.groups, pattern.groupindex),
+        TemplatePatternStub(
+            pattern.groups,
+            pattern.groupindex,
+            preserve_names=pattern._has_duplicate_names,
+        ),
     )
     return parsed, _pcre2_replacement_from_parsed(parsed, is_bytes)
 

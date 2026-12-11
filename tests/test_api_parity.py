@@ -760,3 +760,36 @@ def test_negative_split_limit_still_validates_the_subject(source, subject):
 def test_literal_split_rejects_out_of_range_negative_limit():
     with pytest.raises(OverflowError):
         pcre.split("a", "abc", maxsplit=-(10**25))
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_general_templates_resolve_duplicate_group_names(binary):
+    source = r"(?J:(?P<word>a)|(?P<word>b))"
+    template = r"\g<word>\n[\g<1>][\g<word>]"
+    subject = "b"
+    expected = "b\n[][b]"
+    if binary:
+        source, template, subject, expected = (
+            value.encode() for value in (source, template, subject, expected)
+        )
+    compiled = pcre.compile(source)
+    match = compiled.fullmatch(subject)
+    assert match.expand(template) == expected
+    assert compiled.sub(template, subject) == expected
+    for count in (0, 1, 9):
+        assert compiled.subn(template, subject, count) == (expected, 1)
+
+
+def test_groupdict_keeps_unmatched_unique_names_and_reports_unknown_names():
+    compiled = pcre.compile("".join(f"(?P<field{i}>a)?" for i in range(128)))
+    match = compiled.fullmatch("")
+    assert match.groupdict(default="missing") == dict.fromkeys(compiled.groupindex, "missing")
+    assert match.group("field127") is None
+    assert match.span("field127") == (-1, -1)
+    with pytest.raises(IndexError):
+        match.group("unknown")
+
+
+def test_native_expand_uses_native_capture_count_for_general_templates():
+    match = pcre_ext_c.compile("(a)").fullmatch("a")
+    assert match.expand(r"\n\1") == "\na"

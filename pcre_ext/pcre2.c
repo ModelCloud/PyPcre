@@ -487,36 +487,34 @@ resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
         return 0;
     }
     if (PyUnicode_Check(key)) {
+        /* The immutable map resolves unique names even when their capture
+           did not participate. A duplicate may need a subsequent entry. */
+        if (PyUnicode_CheckExact(key)) {
+            PyObject *mapped = PyDict_GetItemWithError(self->pattern->groupindex, key);
+            if (mapped == NULL) {
+                if (!PyErr_Occurred()) {
+                    PyErr_Format(PyExc_IndexError, "no such group '%U'", key);
+                }
+                return -1;
+            }
+            Py_ssize_t candidate = PyLong_AsSsize_t(mapped);
+            if (candidate == -1 && PyErr_Occurred()) {
+                return -1;
+            }
+            if (!self->pattern->has_duplicate_names ||
+                (candidate >= 0 && (size_t)candidate < self->ovec_count &&
+                 self->ovector[(size_t)candidate * 2] >= 0 &&
+                 self->ovector[(size_t)candidate * 2 + 1] >= 0)) {
+                *index = candidate;
+                return 0;
+            }
+        }
+
         Py_ssize_t key_length = 0;
         const char *key_text = PyUnicode_AsUTF8AndSize(key, &key_length);
         if (key_text == NULL) {
             return -1;
         }
-
-        /* The immutable groupindex mapping handles the overwhelmingly common
-           unique-name case in O(1).  If the selected entry did not
-           participate, retain the PCRE2 name-table walk below so DUPNAMES
-           still selects the participating capture exactly like ``re``. */
-        if (PyUnicode_CheckExact(key)) {
-            PyObject *mapped = PyDict_GetItemWithError(self->pattern->groupindex, key);
-            if (mapped != NULL) {
-                Py_ssize_t candidate = PyLong_AsSsize_t(mapped);
-                if (candidate == -1 && PyErr_Occurred()) {
-                    return -1;
-                }
-                if (candidate >= 0 && (size_t)candidate < self->ovec_count) {
-                    Py_ssize_t start = self->ovector[(size_t)candidate * 2];
-                    Py_ssize_t end = self->ovector[(size_t)candidate * 2 + 1];
-                    if (start >= 0 && end >= 0) {
-                        *index = candidate;
-                        return 0;
-                    }
-                }
-            } else if (PyErr_Occurred()) {
-                return -1;
-            }
-        }
-
         uint32_t name_count = 0;
         uint32_t entry_size = 0;
         PCRE2_SPTR name_table = NULL;
@@ -3382,6 +3380,12 @@ Pattern_get_groupindex(PatternObject *self, void *closure)
 }
 
 static PyObject *
+Pattern_get_has_duplicate_names(PatternObject *self, void *closure)
+{
+    return PyBool_FromLong(self->has_duplicate_names);
+}
+
+static PyObject *
 Pattern_get_capture_count(PatternObject *self, void *closure)
 {
     return PyLong_FromUnsignedLong((unsigned long)self->capture_count);
@@ -5863,6 +5867,7 @@ static PyGetSetDef Pattern_getset[] = {
     {"flags", (getter)Pattern_get_flags, NULL, PyDoc_STR("Compile-time options."), NULL},
     {"jit", (getter)Pattern_get_jit, NULL, PyDoc_STR("Whether the pattern was JIT compiled."), NULL},
     {"groupindex", (getter)Pattern_get_groupindex, NULL, PyDoc_STR("Mapping of named capture groups."), NULL},
+    {"_has_duplicate_names", (getter)Pattern_get_has_duplicate_names, NULL, NULL, NULL},
     {"capture_count", (getter)Pattern_get_capture_count, NULL, PyDoc_STR("Number of capturing groups."), NULL},
     {NULL, NULL, NULL, NULL, NULL},
 };
@@ -6151,6 +6156,11 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
         Py_DECREF(pattern);
         return NULL;
     }
+
+    uint32_t named_capture_count = 0;
+    (void)pcre2_pattern_info(code, PCRE2_INFO_NAMECOUNT, &named_capture_count);
+    pattern->has_duplicate_names =
+        (size_t)named_capture_count > (size_t)PyDict_Size(pattern->groupindex);
 
     if (jit) {
         jit_guard_acquire();

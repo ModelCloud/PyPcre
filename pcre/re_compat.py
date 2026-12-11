@@ -10,6 +10,7 @@ from __future__ import annotations
 import operator
 import re as _std_re
 import sys
+from collections.abc import Mapping
 from functools import lru_cache
 from threading import local
 from typing import Any, List
@@ -83,22 +84,44 @@ def compute_next_pos(current: int, span: tuple[int, int], endpos: int | None) ->
     return end
 
 
+class _NamedGroupReference(int):
+    """Preserve a name through the stdlib parser's group index validation."""
+
+    def __new__(cls, index: int, name: str):
+        reference = super().__new__(cls, index)
+        reference.name = name
+        return reference
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class TemplatePatternStub:
     __slots__ = ("groups", "groupindex")
 
-    def __init__(self, groups: int, groupindex: dict[str, int]):
+    def __init__(
+        self, groups: int, groupindex: Mapping[str, int], *, preserve_names: bool = False
+    ):
         self.groups = groups
-        self.groupindex = groupindex
+        self.groupindex = (
+            {
+                name: _NamedGroupReference(index, name)
+                for name, index in groupindex.items()
+            }
+            if preserve_names
+            else groupindex
+        )
 
 
 def _expand_template_uncached(
     template: str | bytes,
     groups: int,
     groupindex_items: tuple[tuple[str, int], ...],
+    preserve_names: bool = False,
 ) -> Any:
     return _parser.parse_template(
         template,
-        TemplatePatternStub(groups, dict(groupindex_items)),
+        TemplatePatternStub(groups, dict(groupindex_items), preserve_names=preserve_names),
     )
 
 
@@ -106,6 +129,7 @@ def _cached_expand_template(
     template: str | bytes,
     groups: int,
     groupindex_items: tuple[tuple[str, int], ...],
+    preserve_names: bool = False,
 ) -> Any:
     """Cache immutable ``Match.expand`` parsing in the active thread.
 
@@ -123,7 +147,7 @@ def _cached_expand_template(
         _EXPAND_TEMPLATE_LOCAL.hot_key = None
         _EXPAND_TEMPLATE_LOCAL.hot_value = None
         _EXPAND_TEMPLATE_LOCAL.epoch = epoch
-    key = (template, groups, groupindex_items)
+    key = (template, groups, groupindex_items, preserve_names)
     if getattr(_EXPAND_TEMPLATE_LOCAL, "hot_key", None) == key:
         return _EXPAND_TEMPLATE_LOCAL.hot_value
     names_size = sum(len(name) for name, _ in groupindex_items)
@@ -136,12 +160,12 @@ def _cached_expand_template(
         or not cache_input_allowed(template)
         or names_size > _MAX_GROUPINDEX_CACHE_UNITS
     ):
-        return _expand_template_uncached(template, groups, groupindex_items)
+        return _expand_template_uncached(*key)
     cached = getattr(_EXPAND_TEMPLATE_LOCAL, "lru", None)
     if cached is None:
         cached = lru_cache(maxsize=limit)(_expand_template_uncached)
         _EXPAND_TEMPLATE_LOCAL.lru = cached
-    result = cached(template, groups, groupindex_items)
+    result = cached(*key)
     _EXPAND_TEMPLATE_LOCAL.hot_key = key
     _EXPAND_TEMPLATE_LOCAL.hot_value = result
     return result
@@ -240,6 +264,12 @@ def join_parts(parts: List[Any], *, is_bytes: bool) -> Any:
     return "".join(parts)
 
 
+def _template_group(match: "Match", reference: int) -> Any:
+    if isinstance(reference, _NamedGroupReference):
+        return match.group(reference.name)
+    return match.group(reference)
+
+
 def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) -> Any:
     """Render a parsed replacement template across Python versions."""
 
@@ -260,7 +290,7 @@ def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) 
             and literals[0] is None
         ):
             return coerce_group_value(
-                match.group(group_slots[0][1]),
+                _template_group(match, group_slots[0][1]),
                 is_bytes=is_bytes,
                 empty=empty,
             )
@@ -272,7 +302,7 @@ def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) 
             and literals[1] is None
         ):
             group_value = coerce_group_value(
-                match.group(group_slots[0][1]),
+                _template_group(match, group_slots[0][1]),
                 is_bytes=is_bytes,
                 empty=empty,
             )
@@ -280,7 +310,7 @@ def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) 
         # Copy literals so repeated substitutions reuse the cached template.
         pieces: List[Any] = [empty if part is None else part for part in literals]
         for slot_index, group_index in group_slots:
-            group_value = match.group(group_index)
+            group_value = _template_group(match, group_index)
             pieces[slot_index] = coerce_group_value(
                 group_value,
                 is_bytes=is_bytes,
@@ -290,7 +320,7 @@ def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) 
 
     if len(parsed) == 1 and isinstance(parsed[0], int):
         return coerce_group_value(
-            match.group(parsed[0]),
+            _template_group(match, parsed[0]),
             is_bytes=is_bytes,
             empty=empty,
         )
@@ -301,7 +331,7 @@ def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) 
         and not isinstance(parsed[2], int)
     ):
         group_value = coerce_group_value(
-            match.group(parsed[1]),
+            _template_group(match, parsed[1]),
             is_bytes=is_bytes,
             empty=empty,
         )
@@ -310,7 +340,7 @@ def render_template(parsed: Any, match: "Match", *, is_bytes: bool, empty: Any) 
     pieces: List[Any] = []
     for item in parsed:
         if isinstance(item, int):
-            group_value = match.group(item)
+            group_value = _template_group(match, item)
             pieces.append(
                 coerce_group_value(group_value, is_bytes=is_bytes, empty=empty)
             )
@@ -330,16 +360,23 @@ def expand_match_template(match: Any, template: Any) -> Any:
         if not isinstance(template, str):
             raise TypeError("template must be str for text matches")
 
-    groups = int(match.re.groups)
-    groupindex = match.re.groupindex
+    pattern = match.re
+    groups = getattr(pattern, "groups", None)
+    if groups is None:
+        groups = pattern.capture_count
+    groups = int(groups)
+    groupindex = pattern.groupindex
+    preserve_names = getattr(pattern, "_has_duplicate_names", False)
     try:
-        parsed = _cached_expand_template(template, groups, tuple(groupindex.items()))
+        parsed = _cached_expand_template(
+            template, groups, tuple(groupindex.items()), preserve_names
+        )
     except (AttributeError, TypeError):
         # Preserve compatibility with legacy mapping-like pattern doubles and
         # unhashable custom templates.
         parsed = _parser.parse_template(
             template,
-            TemplatePatternStub(groups, groupindex),
+            TemplatePatternStub(groups, groupindex, preserve_names=preserve_names),
         )
     return render_template(parsed, match, is_bytes=is_bytes, empty=empty)
 
