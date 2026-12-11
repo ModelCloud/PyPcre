@@ -321,8 +321,10 @@ load_pypcre_api(void)
 ```
 
 Call `load_pypcre_api()` with an attached Python thread state and propagate its
-Python exception if it returns `NULL`. Pass the package's parent directory on
-the compiler include path to use the header as shown.
+Python exception if it returns `NULL`. The wheel installs the header under
+the directory containing the `pcre_ext_c` extension. Find that directory with
+`python -c 'import pathlib, pcre_ext_c; print(pathlib.Path(pcre_ext_c.__file__).resolve().parent)'`
+and add it to the compiler's include path.
 
 ### Common examples 🧪
 
