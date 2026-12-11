@@ -109,7 +109,10 @@ topology rather than claiming hard CPU affinity.
 | Repeated integer-flagged `compile("x", CASELESS)` | **1.16 μs** | **0.81 μs** |
 
 The parallel figures are serial-to-parallel speedups. The harness checks
-match values and input order before timing. Both interpreters used the same
+match values and input order before timing. It reports whether the API ran
+inline or submitted work, the pool capacity and task count, and the active
+PCRE2 and GIL modes. Use `--jit on` or `--jit off` for explicit engine
+comparisons. Both interpreters used the same
 scheduler policy on the Apple host. With PyPcre installed, run the
 [parallel harness](benchmarks/parallel_map_hotpath.py) from the checkout:
 
