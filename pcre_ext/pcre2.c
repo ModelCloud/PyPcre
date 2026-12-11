@@ -6106,11 +6106,11 @@ PyTypeObject PatternType = {
 
 /* Start-of-pattern directives may precede the leading inline option groups. */
 static Py_ssize_t
-skip_pattern_directives(const char *pattern, Py_ssize_t length)
+skip_pattern_directives(const char *pattern, Py_ssize_t length, uint32_t *options)
 {
     static const char *const directives[] = {
         "UTF", "UTF8", "UCP", "NOTEMPTY", "NOTEMPTY_ATSTART",
-        "NO_AUTO_POSSESS", "NO_DOTSTAR_ANCHOR", "NO_JIT", "NO_START_OPT",
+        "NO_AUTO_POSSESS", "NO_DOTSTAR_ANCHOR", "NO_JIT",
         "CASELESS_RESTRICT", "TURKISH_CASING", "CR", "LF", "CRLF", "ANY",
         "NUL", "ANYCRLF", "BSR_ANYCRLF", "BSR_UNICODE",
     };
@@ -6125,6 +6125,12 @@ skip_pattern_directives(const char *pattern, Py_ssize_t length)
         size_t name_length = (size_t)(close - name);
         int known = name_length >= sizeof("LIMIT_") - 1 &&
                     memcmp(name, "LIMIT_", sizeof("LIMIT_") - 1) == 0;
+        if (name_length == sizeof("NO_START_OPT") - 1 &&
+            memcmp(name, "NO_START_OPT", name_length) == 0) {
+            /* The JIT workaround can mask its own bit before this scan. */
+            *options |= PCRE2_NO_START_OPTIMIZE;
+            known = 1;
+        }
         for (size_t i = 0; !known && i < sizeof(directives) / sizeof(directives[0]); ++i) {
             known = strlen(directives[i]) == name_length &&
                     memcmp(directives[i], name, name_length) == 0;
@@ -6202,7 +6208,10 @@ apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t op
 
     const uint32_t extended_mask = PCRE2_EXTENDED | PCRE2_EXTENDED_MORE;
     const char *end = pattern + length;
-    Py_ssize_t offset = skip_pattern_directives(pattern, length);
+    if ((options & PCRE2_EXTENDED_MORE) != 0) {
+        options |= PCRE2_EXTENDED;
+    }
+    Py_ssize_t offset = skip_pattern_directives(pattern, length, &options);
     while (offset < length) {
         offset = (Py_ssize_t)(skip_ignored_prefix(pattern + offset, end, options, newline) - pattern);
         if (length - offset < 3 || pattern[offset] != '(' || pattern[offset + 1] != '?') {
