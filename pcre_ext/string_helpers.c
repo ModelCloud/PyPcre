@@ -532,9 +532,9 @@ extended_comment_end(const char *start, const char *end, uint32_t newline, int u
     return end;
 }
 
-/* String callouts and verb labels keep lexical punctuation as data. */
+/* A string callout keeps its data opaque to the pattern scanner. */
 static const char *
-opaque_group_end(const char *start, const char *end, uint32_t options)
+string_callout_end(const char *start, const char *end)
 {
     if (end - start >= 4 && start[1] == '?' && start[2] == 'C' &&
         start[3] != '\0' && strchr("`'\"^%#${", start[3]) != NULL) {
@@ -552,18 +552,23 @@ opaque_group_end(const char *start, const char *end, uint32_t options)
         }
     }
 
-    if (end - start >= 3 && start[1] == '*' &&
-        (options & PCRE2_ALT_VERBNAMES) == 0) {
-        const char *label_verbs[] = {"", "MARK", "ACCEPT", "F", "FAIL",
-                                     "COMMIT", "PRUNE", "SKIP", "THEN"};
-        for (size_t i = 0; i < sizeof(label_verbs) / sizeof(label_verbs[0]); ++i) {
-            size_t length = strlen(label_verbs[i]);
-            if ((size_t)(end - start) > length + 2 && start[length + 2] == ':' &&
-                memcmp(start + 2, label_verbs[i], length) == 0) {
-                const char *label = start + length + 3;
-                const char *close = memchr(label, ')', (size_t)(end - label));
-                return close == NULL ? end : close + 1;
-            }
+    return NULL;
+}
+
+static const char *
+verb_label_start(const char *start, const char *end)
+{
+    if (end - start < 3 || start[1] != '*') {
+        return NULL;
+    }
+
+    const char *label_verbs[] = {"", "MARK", "ACCEPT", "F", "FAIL",
+                                 "COMMIT", "PRUNE", "SKIP", "THEN"};
+    for (size_t i = 0; i < sizeof(label_verbs) / sizeof(label_verbs[0]); ++i) {
+        size_t length = strlen(label_verbs[i]);
+        if ((size_t)(end - start) > length + 2 && start[length + 2] == ':' &&
+            memcmp(start + 2, label_verbs[i], length) == 0) {
+            return start + length + 3;
         }
     }
     return NULL;
@@ -675,6 +680,7 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
     int class_state = 0;
     Py_ssize_t class_depth = 0;
     int perl_class = 0;
+    int verb_name = 0;
     int nested_classes = 0;
 #ifdef PCRE2_ALT_EXTENDED_CLASS
     nested_classes = (options & PCRE2_ALT_EXTENDED_CLASS) != 0;
@@ -682,33 +688,42 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
 
     while (p < end) {
         const char *copy_through = NULL;
-        if (class_state == 0 && extended && *p == '#') {
+        if (verb_name && *p == ')') {
+            verb_name = 0;
+        } else if (class_state == 0 && extended && *p == '#') {
             copy_through = extended_comment_end(p + 1, end, newline, utf);
-        } else if (class_state == 0 && end - p >= 3 &&
-                   p[0] == '(' && p[1] == '?' && p[2] == '#') {
-            const char *close = memchr(p + 3, ')', (size_t)(end - p - 3));
-            copy_through = close == NULL ? end : close + 1;
-        } else if (class_state == 0 && *p == '(' &&
-                   (copy_through = opaque_group_end(p, end, options)) != NULL) {
-            /* No option scopes are opened by a string argument. */
-        } else if (class_state == 0 && *p == '(') {
-            if (end - p >= 3 && p[1] == '?' && p[2] == '[') {
-                perl_class = 1;
+        } else if (!verb_name && class_state == 0 && *p == '(') {
+            const char *label = verb_label_start(p, end);
+            if (label != NULL) {
+                if ((options & PCRE2_ALT_VERBNAMES) != 0) {
+                    verb_name = 1;
+                    copy_through = label;
+                } else {
+                    const char *close = memchr(label, ')', (size_t)(end - label));
+                    copy_through = close == NULL ? end : close + 1;
+                }
+            } else if (end - p >= 3 && p[1] == '?' && p[2] == '#') {
+                const char *close = memchr(p + 3, ')', (size_t)(end - p - 3));
+                copy_through = close == NULL ? end : close + 1;
+            } else if ((copy_through = string_callout_end(p, end)) == NULL) {
+                if (end - p >= 3 && p[1] == '?' && p[2] == '[') {
+                    perl_class = 1;
+                }
+                int new_extended = extended;
+                const char *option_end = (end - p >= 3 && p[1] == '?') ?
+                                         extended_option_setting(p + 2, end, &new_extended) :
+                                         NULL;
+                if (option_end == NULL || *option_end == ':') {
+                    scopes[depth++] = (char)extended;
+                }
+                extended = new_extended;
+                if (option_end != NULL) {
+                    copy_through = option_end + 1;
+                }
             }
-            int new_extended = extended;
-            const char *option_end = (end - p >= 3 && p[1] == '?') ?
-                                     extended_option_setting(p + 2, end, &new_extended) :
-                                     NULL;
-            if (option_end == NULL || *option_end == ':') {
-                scopes[depth++] = (char)extended;
-            }
-            extended = new_extended;
-            if (option_end != NULL) {
-                copy_through = option_end + 1;
-            }
-        } else if (class_state == 0 && *p == ')' && depth > 0) {
+        } else if (!verb_name && class_state == 0 && *p == ')' && depth > 0) {
             extended = scopes[--depth];
-        } else if (class_state == 0 && *p == '[') {
+        } else if (!verb_name && class_state == 0 && *p == '[') {
             class_state = perl_class ? 3 : 1;
             class_depth = 1;
         } else if (class_state != 0 && *p != '\\') {
