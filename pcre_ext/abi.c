@@ -205,22 +205,27 @@ static int match_state_thread_set(pypcre_state_cache *cache)
 #endif
 }
 
+static pcre2_match_data *match_state_create_data(pypcre_pattern *pattern,
+                                                  pypcre_match_state *state)
+{
+    pcre2_general_context *allocator =
+        pcre2_general_context_create(match_data_alloc, match_data_free, state);
+    if (allocator == NULL) {
+        return NULL;
+    }
+    pcre2_match_data *data = pcre2_match_data_create_from_pattern(pattern->code, allocator);
+    pcre2_general_context_free(allocator);
+    return data;
+}
+
 static pypcre_match_state *match_state_create(pypcre_pattern *pattern)
 {
     pypcre_match_state *state = calloc(1, sizeof(*state));
-    pcre2_general_context *allocator;
 
     if (state == NULL) {
         return NULL;
     }
-    allocator = pcre2_general_context_create(match_data_alloc, match_data_free, state);
-    if (allocator == NULL) {
-        free(state);
-        return NULL;
-    }
-    state->match_data =
-        pcre2_match_data_create_from_pattern(pattern->code, allocator);
-    pcre2_general_context_free(allocator);
+    state->match_data = match_state_create_data(pattern, state);
     state->match_context = pcre2_match_context_create(NULL);
     if (state->match_data == NULL || state->match_context == NULL) {
         match_state_free(state);
@@ -545,37 +550,45 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
 struct pypcre_match_iterator {
     pypcre_pattern *pattern;
     pypcre_match_state *state;
+    uint8_t *subject;
     size_t length;
     pypcre_scan scan;
     int status;
-    uint8_t subject[];
 };
+
+static void abi_iterator_release_resources(pypcre_match_iterator *iterator)
+{
+    match_state_free(iterator->state);
+    iterator->state = NULL;
+    abi_free(iterator->pattern);
+    iterator->pattern = NULL;
+    iterator->scan.code = NULL;
+    free(iterator->subject);
+    iterator->subject = NULL;
+}
 
 static pypcre_match_iterator *abi_iterator_create(pypcre_pattern *pattern,
                                                   const uint8_t *subject,
                                                   size_t length)
 {
-    pypcre_match_iterator *iterator;
-
-    if (pattern == NULL || subject == NULL ||
-        length > SIZE_MAX - sizeof(*iterator)) {
+    if (pattern == NULL || subject == NULL) {
         return NULL;
     }
-    iterator = malloc(sizeof(*iterator) + length);
+    pypcre_match_iterator *iterator = malloc(sizeof(*iterator));
     if (iterator == NULL) {
         return NULL;
     }
-    iterator->state = match_state_create(pattern);
-    if (iterator->state == NULL) {
+    iterator->subject = malloc(length == 0 ? 1 : length);
+    if (iterator->subject == NULL) {
         free(iterator);
         return NULL;
     }
+    memcpy(iterator->subject, subject, length);
     atomic_fetch_add_explicit(&pattern->references, 1, memory_order_relaxed);
     iterator->pattern = pattern;
     iterator->length = length;
-    iterator->scan = abi_scan_start(pattern, iterator->state);
+    iterator->state = NULL;
     iterator->status = 1;
-    memcpy(iterator->subject, subject, length);
     return iterator;
 }
 
@@ -585,26 +598,46 @@ static int abi_iterator_next(pypcre_match_iterator *iterator, size_t *start,
     if (iterator == NULL || start == NULL || end == NULL) {
         return -1;
     }
-    if (iterator->status == 1) {
-        iterator->status = abi_scan_next(
-            iterator->pattern, iterator->state, iterator->subject, iterator->length,
-            &iterator->scan, start, end);
-        if (iterator->status <= 0) {
-            match_state_free(iterator->state);
-            iterator->state = NULL;
-            abi_free(iterator->pattern);
-            iterator->pattern = NULL;
-            iterator->scan.code = NULL;
+    if (iterator->status != 1) {
+        return iterator->status;
+    }
+    if (iterator->state == NULL) {
+        iterator->state = match_state_create(iterator->pattern);
+        if (iterator->state == NULL) {
+            goto allocation_failed;
+        }
+        iterator->scan = abi_scan_start(iterator->pattern, iterator->state);
+    } else if (iterator->state->match_data == NULL) {
+        iterator->state->match_data =
+            match_state_create_data(iterator->pattern, iterator->state);
+        if (iterator->state->match_data == NULL) {
+            goto allocation_failed;
         }
     }
+
+    iterator->status = abi_scan_next(
+        iterator->pattern, iterator->state, iterator->subject, iterator->length,
+        &iterator->scan, start, end);
+    if (iterator->status <= 0) {
+        abi_iterator_release_resources(iterator);
+    } else if (iterator->state->match_bytes > PYPCRE_MAX_RETAINED_MATCH_BYTES) {
+        /* The caller already owns the returned offsets. Keep the context and
+         * scan progression, but discard oversized interpreter scratch. */
+        pcre2_match_data_free(iterator->state->match_data);
+        iterator->state->match_data = NULL;
+    }
     return iterator->status;
+
+allocation_failed:
+    iterator->status = -1;
+    abi_iterator_release_resources(iterator);
+    return -1;
 }
 
 static void abi_iterator_free(pypcre_match_iterator *iterator)
 {
     if (iterator != NULL) {
-        match_state_free(iterator->state);
-        abi_free(iterator->pattern);
+        abi_iterator_release_resources(iterator);
         free(iterator);
     }
 }

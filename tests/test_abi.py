@@ -4,6 +4,7 @@
 """Exercise the stable native ABI consumed by Tokenicer."""
 
 import ctypes
+import os
 import subprocess
 import sys
 import textwrap
@@ -364,10 +365,11 @@ def test_abi_jit_start_optimization_preserves_matches():
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs malloc zone statistics")
-def test_abi_exhausted_iterator_releases_match_storage():
+def test_abi_iterator_releases_match_storage_before_resuming():
     api = _api()
-    expression = rb"(*NO_JIT)(?:[a-z],?)*END"
-    subject = b"a," * 50_000 + b"END"
+    expression = rb"(*NO_JIT)(?:[a-z],?)*END|[0-9]+"
+    first = b"a," * 50_000 + b"END"
+    subject = first + b" id=42"
     pattern = api.compile(expression, len(expression), 0, None, 0)
     assert pattern
     iterator = api.iterator_create(pattern, subject, len(subject))
@@ -378,10 +380,89 @@ def test_abi_exhausted_iterator_releases_match_storage():
     try:
         before = _malloc_used()
         assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
-        assert (start.value, end.value) == (0, len(subject))
+        assert (start.value, end.value) == (0, len(first))
+        assert _malloc_used() - before < 4 * 1024 * 1024
+
+        assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+        assert (start.value, end.value) == (len(subject) - 2, len(subject))
         for _ in range(2):
             assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
         assert _malloc_used() - before < 4 * 1024 * 1024
+    finally:
+        api.iterator_free(iterator)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs malloc zone statistics")
+@pytest.mark.parametrize(
+    ("expression", "terminal"),
+    [(rb"(*NO_JIT)^HEAD", 0), (rb"(*NO_JIT)(*LIMIT_MATCH=1)^(HEAD)", -1)],
+)
+def test_abi_terminal_iterator_releases_subject_snapshot(expression, terminal):
+    api = _api()
+    subject = b"HEAD" + b"x" * (2 * 1024 * 1024)
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+    before = _malloc_used()
+    iterators = [api.iterator_create(pattern, subject, len(subject)) for _ in range(4)]
+    api.free(pattern)
+    assert all(iterators)
+
+    start = ctypes.c_size_t()
+    end = ctypes.c_size_t()
+    try:
+        for iterator in iterators:
+            if terminal == 0:
+                assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+                assert (start.value, end.value) == (0, 4)
+            for _ in range(2):
+                assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == terminal
+        assert _malloc_used() - before < len(subject)
+    finally:
+        for iterator in iterators:
+            api.iterator_free(iterator)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS ps virtual-size counters")
+def test_abi_unstarted_iterators_postpone_jit_reservations(require_jit_backend):
+    def virtual_kib():
+        command = ["ps", "-o", "vsz=", "-p", str(os.getpid())]
+        return int(subprocess.check_output(command, timeout=5))
+
+    api = _api()
+    subject = b"record42"
+    expression = rb"[0-9]+"
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+    before = virtual_kib()
+    iterators = [api.iterator_create(pattern, subject, len(subject)) for _ in range(96)]
+    api.free(pattern)
+    assert all(iterators)
+
+    start = ctypes.c_size_t()
+    end = ctypes.c_size_t()
+    try:
+        assert virtual_kib() - before < 32 * 1024
+        for iterator in iterators:
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+            assert (start.value, end.value) == (6, 8)
+    finally:
+        for iterator in iterators:
+            api.iterator_free(iterator)
+
+
+def test_abi_iterator_accepts_an_owned_empty_subject():
+    api = _api()
+    pattern = api.compile(b"x", 1, 0, None, 0)
+    assert pattern
+    iterator = api.iterator_create(pattern, b"", 0)
+    api.free(pattern)
+    assert iterator
+
+    start = ctypes.c_size_t()
+    end = ctypes.c_size_t()
+    try:
+        assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
+        assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
     finally:
         api.iterator_free(iterator)
 

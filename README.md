@@ -521,7 +521,10 @@ series adds `iterator_create`,
 copies the subject, retains the pattern, and can reuse validation of a valid
 UTF-8 snapshot. A tolerant scan of invalid UTF can require further validation.
 A caller can release its subject and pattern after creating the iterator.
-Separate iterators can run concurrently.
+The iterator allocates matching state on the first pull and releases oversized
+match data between pulls. Exhaustion or a match error releases the snapshot
+and remaining matching state before the caller frees the handle. Separate
+iterators can run concurrently.
 
 Lengths and match spans count bytes. Normal `next_match` callers supply valid
 UTF-8 data and start at a character boundary because the JIT fast path relies
