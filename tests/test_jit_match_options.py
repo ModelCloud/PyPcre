@@ -100,3 +100,40 @@ def test_invalid_options_raise_even_when_no_result_is_possible(method, options):
             result = getattr(pattern, method)(*args, options=options)
             if method == "finditer":
                 list(result)
+
+
+@pytest.mark.parametrize("mode", [Flag.NO_JIT, Flag.JIT])
+def test_copy_matched_subject_preserves_python_matches(request, mode):
+    if mode == Flag.JIT:
+        request.getfixturevalue("require_jit_backend")
+    pattern = pcre.compile(r"(?P<word>日.)", mode)
+    subject = "日本"
+    options = Flag.COPY_MATCHED_SUBJECT
+
+    for match in (
+        pattern.search(subject, options=options),
+        pattern.match(subject, options=options),
+        pattern.fullmatch(subject, options=options),
+        next(pattern.finditer(subject, options=options)),
+    ):
+        assert match is not None
+        assert match.string is subject
+        assert match.span("word") == (0, 2)
+        assert match["word"] == subject
+
+    assert pattern.findall(subject, options=options) == [subject]
+
+
+@pytest.mark.parametrize("mode", [Flag.NO_JIT, Flag.JIT])
+def test_copy_matched_subject_preserves_mutable_buffer_snapshots(request, mode):
+    if mode == Flag.JIT:
+        request.getfixturevalue("require_jit_backend")
+    pattern = pcre.compile(rb"(?P<word>[a-z]+)", mode)
+    subject = bytearray(b"orange")
+    match = pattern.search(subject, options=Flag.COPY_MATCHED_SUBJECT)
+    subject[:] = b"banana"
+
+    assert match is not None
+    assert match.string is subject
+    assert match.span("word") == (0, 6)
+    assert match["word"] == b"orange"

@@ -71,6 +71,14 @@ validate_execution_options(PatternObject *pattern, uint32_t options, uint32_t im
     return 0;
 }
 
+static inline uint32_t
+native_execution_options(uint32_t options)
+{
+    /* PyPcre owns or snapshots every matching subject. Keep native match data
+     * borrowed-only. Skip UTF validation only after checking the subject range. */
+    return options & ~(uint32_t)(PCRE2_COPY_MATCHED_SUBJECT | PCRE2_NO_UTF_CHECK);
+}
+
 /* Explicit execution anchors require the standard entry point to backtrack
  * and validate against the requested boundaries. Direct JIT ignores them. */
 static inline int
@@ -3186,10 +3194,7 @@ Pattern_create_finditer(PatternObject *pattern,
     iter->resolved_end = 0;
     iter->resolved_end_byte = 0;
     iter->has_endpos = 0;
-    /* Strip caller-supplied PCRE2_NO_UTF_CHECK; it is re-added below only
-     * for ranges this module has validated (mid-character offsets under the
-     * flag are undefined behavior in PCRE2). */
-    iter->base_options = options & ~(uint32_t)PCRE2_NO_UTF_CHECK;
+    iter->base_options = native_execution_options(options);
     iter->exhausted = 0;
     iter->match_data = NULL;
     iter->match_context = NULL;
@@ -3747,10 +3752,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
 
     PCRE2_SIZE offset_limit = (PCRE2_SIZE)byte_end;
 
-    /* Never trust a caller-supplied PCRE2_NO_UTF_CHECK: with a mid-character
-     * pos/endpos it makes pcre2_match undefined behavior.  The flag is
-     * re-added below exactly when this module has validated the range. */
-    uint32_t match_options = options & ~(uint32_t)PCRE2_NO_UTF_CHECK;
+    uint32_t match_options = native_execution_options(options);
     if (mode == EXEC_MODE_MATCH) {
         match_options |= PCRE2_ANCHORED;
     } else if (mode == EXEC_MODE_FULLMATCH) {
@@ -4354,7 +4356,7 @@ Pattern_findall(PatternObject *self,
     /* Strip caller-supplied PCRE2_NO_UTF_CHECK (re-added below only for
      * module-validated ranges); the internal PCRE2_USE_OFFSET_LIMIT bit
      * OR'd in above survives the mask. */
-    uint32_t match_options = options & ~(uint32_t)PCRE2_NO_UTF_CHECK;
+    uint32_t match_options = native_execution_options(options);
     if (!subject_is_bytes || (byte_start == 0 && byte_end == subject_length_bytes)) {
         match_options |= PCRE2_NO_UTF_CHECK;
     } else if (attempt_jit && (self->compile_options & PCRE2_UTF) != 0) {

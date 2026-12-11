@@ -88,7 +88,8 @@ Execute alias Flag.SUBSTITUTE_OVERFLOW_LENGTH: Report truncated output lengths w
 Execute alias Flag.NO_JIT_EXEC: Disable JIT execution for this match attempt."""
     NO_AUTO_POSSESS: int = 0x00004000
     """Compile: Disable automatic possessification optimizations.
-Execute alias Flag.COPY_MATCHED_SUBJECT: Copy the matched subject substring into the match data block."""
+Execute alias Flag.COPY_MATCHED_SUBJECT: Accepted for compatibility. PyPcre
+already retains immutable subjects and snapshots mutable buffers."""
     NO_DOTSTAR_ANCHOR: int = 0x00008000
     """Compile: Disable implicit anchoring for leading dot-star constructs.
 Execute alias Flag.SUBSTITUTE_LITERAL: Treat the replacement string as literal text."""
