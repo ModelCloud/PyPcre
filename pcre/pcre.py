@@ -242,7 +242,7 @@ def _apply_regex_compat(pattern: Any, enabled: bool, flags: int = 0) -> Any:
     if not enabled or not isinstance(pattern, str):
         return pattern
     options = flags & int(
-        Flag.EXTENDED | Flag.EXTENDED_MORE | Flag.LITERAL |
+        Flag.EXTENDED | Flag.EXTENDED_MORE | Flag.LITERAL | Flag.ALT_BSUX |
         Flag.ALLOW_EMPTY_CLASS | Flag.ALT_EXTENDED_CLASS | Flag.ALT_VERBNAMES
     )
     options |= _apply_default_unicode_flags(pattern, flags) & _pcre2.PCRE2_UTF
