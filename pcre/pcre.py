@@ -10,10 +10,11 @@ from __future__ import annotations
 import re as _std_re
 import warnings as _warnings
 from collections.abc import Iterable, Iterator, Mapping
+from copy import deepcopy
 from functools import lru_cache
 from itertools import islice
 from threading import RLock, local
-from types import MethodType
+from types import MemberDescriptorType, MethodType
 from typing import Any, List
 
 import pcre_ext_c as _pcre2
@@ -520,6 +521,38 @@ class Pattern:
 
     def __repr__(self) -> str:  # pragma: no cover - delegated to C repr
         return repr(self._pattern)
+
+    def __copy__(self) -> Pattern:
+        return self._copy_pattern()
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Pattern:
+        return self._copy_pattern(memo)
+
+    def _copy_pattern(self, memo: dict[int, Any] | None = None) -> Pattern:
+        # Include subclass state while sharing the immutable native program.
+        duplicate = object.__new__(type(self))
+        duplicate._thread_mode_lock = RLock()
+        if memo is not None:
+            memo[id(self)] = duplicate
+            memo[id(self._thread_mode_lock)] = duplicate._thread_mode_lock
+            if self._is_c_pattern:
+                memo[id(self._pattern)] = self._pattern
+
+        attributes = getattr(self, "__dict__", None)
+        if attributes is not None:
+            duplicate.__dict__.update(
+                deepcopy(attributes, memo) if memo is not None else attributes
+            )
+        for base in type(self).__mro__:
+            for slot in vars(base).values():
+                if not isinstance(slot, MemberDescriptorType) or slot is Pattern._thread_mode_lock:
+                    continue
+                try:
+                    value = slot.__get__(self)
+                except AttributeError:
+                    continue
+                slot.__set__(duplicate, deepcopy(value, memo) if memo is not None else value)
+        return duplicate
 
     @property
     def pattern(self) -> Any:

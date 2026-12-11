@@ -402,6 +402,37 @@ Match_clear(MatchObject *self)
     return 0;
 }
 
+/* Bound the source before asking Python to escape it for display. */
+static PyObject *
+pattern_source_repr(PyObject *source)
+{
+    const Py_ssize_t limit = 200;
+    PyObject *prefix = NULL;
+    if (PyUnicode_Check(source) && PyUnicode_GET_LENGTH(source) > limit) {
+        prefix = PyUnicode_Substring(source, 0, limit);
+    } else if (PyBytes_Check(source) && PyBytes_GET_SIZE(source) > limit) {
+        prefix = PyBytes_FromStringAndSize(PyBytes_AS_STRING(source), limit);
+    } else {
+        prefix = Py_NewRef(source);
+    }
+    if (prefix == NULL) {
+        return NULL;
+    }
+    PyObject *rendered = PyObject_Repr(prefix);
+    Py_DECREF(prefix);
+    if (rendered == NULL || PyUnicode_GET_LENGTH(rendered) <= limit) {
+        return rendered;
+    }
+    prefix = PyUnicode_Substring(rendered, 0, limit);
+    Py_DECREF(rendered);
+    if (prefix == NULL) {
+        return NULL;
+    }
+    PyObject *result = PyUnicode_FromFormat("%U...", prefix);
+    Py_DECREF(prefix);
+    return result;
+}
+
 static PyObject *
 Match_repr(MatchObject *self)
 {
@@ -410,7 +441,14 @@ Match_repr(MatchObject *self)
     if (match_resolve_span(self, 0, &start, &end, 1) < 0) {
         return NULL;
     }
-    return PyUnicode_FromFormat("<Match span=(%zd, %zd) pattern=%R>", start, end, self->pattern->pattern);
+    PyObject *source = pattern_source_repr(self->pattern->pattern);
+    if (source == NULL) {
+        return NULL;
+    }
+    PyObject *result = PyUnicode_FromFormat(
+        "<Match span=(%zd, %zd) pattern=%U>", start, end, source);
+    Py_DECREF(source);
+    return result;
 }
 
 static Py_ssize_t
@@ -577,7 +615,12 @@ resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
         PyErr_Format(PyExc_IndexError, "no such group '%U'", key);
         return -1;
     }
-    PyErr_SetString(PyExc_TypeError, "group indices must be integers or strings");
+    /* re raises a hashing error for unhashable name selectors only when
+       the pattern actually has a group name dictionary. */
+    if (PyDict_GET_SIZE(self->pattern->groupindex) > 0 && PyObject_Hash(key) == -1) {
+        return -1;
+    }
+    PyErr_SetString(PyExc_IndexError, "no such group");
     return -1;
 }
 
@@ -3403,7 +3446,14 @@ Pattern_dealloc(PatternObject *self)
 static PyObject *
 Pattern_repr(PatternObject *self)
 {
-    return PyUnicode_FromFormat("<Pattern pattern=%R flags=%u>", self->pattern, self->compile_options);
+    PyObject *source = pattern_source_repr(self->pattern);
+    if (source == NULL) {
+        return NULL;
+    }
+    PyObject *result = PyUnicode_FromFormat(
+        "<Pattern pattern=%U flags=%u>", source, self->compile_options);
+    Py_DECREF(source);
+    return result;
 }
 
 static PyObject *
