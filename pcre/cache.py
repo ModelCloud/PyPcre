@@ -178,7 +178,7 @@ def _cached_compile_thread_local(
         _pcre2.clear_jit_stack_cache()
 
     cache_limit = _bounded_cache_limit(_THREAD_LOCAL.cache_limit)
-    if not cache_input_allowed(pattern):
+    if type(pattern) not in (str, bytes) or not cache_input_allowed(pattern):
         return wrapper(_compile_native(pattern, flags, jit, jit_required))
     if cache_limit == 0:
         return wrapper(_compile_native(pattern, flags, jit, jit_required))
@@ -216,7 +216,7 @@ def _cached_compile_global(
     jit_required: bool = True,
 ) -> T:
     cache_limit = _bounded_cache_limit(_GLOBAL_STATE.cache_limit)
-    if not cache_input_allowed(pattern):
+    if type(pattern) not in (str, bytes) or not cache_input_allowed(pattern):
         return wrapper(_compile_native(pattern, flags, jit, jit_required))
     if cache_limit == 0:
         return wrapper(_compile_native(pattern, flags, jit, jit_required))
@@ -232,8 +232,8 @@ def _cached_compile_global(
             return wrapper(_compile_native(pattern, flags, jit, jit_required))
         else:
             return cast(T, cached)
+        compile_epoch = get_cache_epoch()
 
-    compile_epoch = get_cache_epoch()
     compiled = wrapper(_compile_native(pattern, flags, jit, jit_required))
 
     with lock:
@@ -261,7 +261,7 @@ def cached_compile(
     jit: bool,
     jit_required: bool = True,
 ) -> T:
-    """Compile *pattern* with *flags*, caching wrapper results when hashable."""
+    """Compile *pattern* with *flags*, caching wrappers for exact text and bytes patterns."""
 
     if _CACHE_STRATEGY is _CacheStrategy.THREAD_LOCAL:
         return _cached_compile_thread_local(pattern, flags, wrapper, jit=jit, jit_required=jit_required)
@@ -275,12 +275,13 @@ def clear_cache() -> None:
         current_epoch = _bump_cache_epoch()
         _THREAD_LOCAL.pattern_cache.clear()
         _THREAD_LOCAL.epoch = current_epoch
+        _pcre2.clear_pattern_cache()
     else:
         with _GLOBAL_STATE.lock:
+            _pcre2.clear_pattern_cache()
             _GLOBAL_STATE.pattern_cache.clear()
             _bump_cache_epoch()
 
-    _pcre2.clear_pattern_cache()
     _pcre2.clear_match_data_cache()
     _pcre2.clear_jit_stack_cache()
     _notify_cache_control()

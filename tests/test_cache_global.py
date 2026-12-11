@@ -218,3 +218,54 @@ def test_fork_child_can_compile_and_clear_while_a_parent_thread_owns_cache_locks
         )
     )
     assert result["child_exitcode"] == 0
+
+
+def test_global_clear_finishes_native_cache_before_publishing_generation():
+    result = _run_global_cache_script(
+        textwrap.dedent(
+            """
+            import json
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Event
+            from unittest.mock import patch
+
+            import pcre
+            import pcre_ext_c
+            from pcre import cache
+
+            key = "global-clear-order"
+            old = pcre.compile(key, pcre.Flag.NO_JIT)
+            epoch_before = cache.get_cache_epoch()
+            epochs = []
+            clearing, proceed = Event(), Event()
+            native_clear = pcre_ext_c.clear_pattern_cache
+
+            def paused_clear():
+                epochs.append(cache.get_cache_epoch())
+                clearing.set()
+                assert proceed.wait(5)
+                native_clear()
+
+            with patch.object(pcre_ext_c, "clear_pattern_cache", paused_clear):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    writer = pool.submit(pcre.clear_cache)
+                    try:
+                        assert clearing.wait(5)
+                        reader = pool.submit(pcre.compile, key, pcre.Flag.NO_JIT)
+                    finally:
+                        proceed.set()
+                    writer.result(timeout=5)
+                    reader.result(timeout=5)
+
+            fresh = pcre.compile(key, pcre.Flag.NO_JIT)
+            print(json.dumps({
+                "epoch_published_after_native_clear": epochs == [epoch_before],
+                "uses_fresh_native_code": fresh._pattern is not old._pattern,
+            }))
+            """
+        )
+    )
+    assert result == {
+        "epoch_published_after_native_clear": True,
+        "uses_fresh_native_code": True,
+    }

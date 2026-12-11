@@ -2214,16 +2214,17 @@ def configure(*, jit: bool | None = None, compat_regex: bool | None = None) -> b
                 _DEFAULT_JIT = bool(_pcre2.configure())
             except AttributeError:  # pragma: no cover - legacy backend without helper
                 pass
-            _DEFAULT_CONFIG = (bool(_DEFAULT_JIT), bool(_DEFAULT_COMPAT_REGEX))
-            return bool(_DEFAULT_JIT)
+        else:
+            new_value = bool(jit)
+            try:
+                _DEFAULT_JIT = bool(_pcre2.configure(jit=new_value))
+            except AttributeError:  # pragma: no cover - legacy backend without helper
+                _DEFAULT_JIT = new_value
 
-        new_value = bool(jit)
-        try:
-            _DEFAULT_JIT = bool(_pcre2.configure(jit=new_value))
-        except AttributeError:  # pragma: no cover - legacy backend without helper
-            _DEFAULT_JIT = new_value
-        _DEFAULT_CONFIG = (bool(_DEFAULT_JIT), bool(_DEFAULT_COMPAT_REGEX))
-        return bool(_DEFAULT_JIT)
+        config = (bool(_DEFAULT_JIT), bool(_DEFAULT_COMPAT_REGEX))
+        if config != _DEFAULT_CONFIG:
+            _DEFAULT_CONFIG = config
+        return config[0]
 
 
 def configure_match_limits(

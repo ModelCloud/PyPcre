@@ -347,3 +347,37 @@ def test_groups_is_safe_for_concurrent_free_threaded_reads() -> None:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         list(executor.map(lambda _: read_groups(), range(8)))
+
+
+def test_pattern_subclass_equality_does_not_affect_compiled_regex() -> None:
+    class CaseFolded(str):
+        def __hash__(self):
+            return hash(self.casefold())
+
+        def __eq__(self, other):
+            if not isinstance(other, str):
+                return NotImplemented
+            return self.casefold() == other.casefold()
+
+    pcre.clear_cache()
+    lower = pcre.compile(CaseFolded("pattern"))
+    upper = pcre.compile(CaseFolded("PATTERN"))
+    assert lower.fullmatch("pattern")
+    assert upper.fullmatch("PATTERN")
+    assert type(pcre.compile("pattern").pattern) is str
+
+
+def test_configuration_queries_and_no_op_updates_keep_module_hot(monkeypatch) -> None:
+    pcre.clear_cache()
+    source = "configure-query-hot"
+    compiled = pcre.compile(source)
+    config = pcre_mod._DEFAULT_CONFIG
+
+    def fallback(*args, **kwargs):
+        raise AssertionError("the existing module hot entry must be reused")
+
+    monkeypatch.setattr(pcre_mod, "_cached_module_pattern", fallback)
+    assert pcre.configure() is config[0]
+    assert pcre.compile(source) is compiled
+    assert pcre.configure(jit=config[0], compat_regex=config[1]) is config[0]
+    assert pcre.compile(source) is compiled
