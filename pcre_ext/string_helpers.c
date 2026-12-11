@@ -612,6 +612,8 @@ extended_option_setting(const char *start, const char *end, int *extended)
     const char *p = start;
     int next = *extended;
     int unset = 0;
+    int set_extended = 0;
+    int unset_extended = 0;
 
     if (p < end && *p == '^') {
         next = 0;
@@ -624,11 +626,15 @@ extended_option_setting(const char *start, const char *end, int *extended)
                    p[1] != '\0' && strchr("DPSTW", p[1]) != NULL) {
             ++p;
         } else if (*p == 'x') {
+            int mode = 1;
             if (p + 1 < end && p[1] == 'x') {
-                next = unset ? 0 : 2;
+                mode = 2;
                 ++p;
-            } else {
-                next = unset ? 0 : 1;
+            }
+            if (unset) {
+                unset_extended = 1;
+            } else if (mode > set_extended) {
+                set_extended = mode;
             }
         }
         ++p;
@@ -636,6 +642,11 @@ extended_option_setting(const char *start, const char *end, int *extended)
 
     if (p == start || p == end || (*p != ')' && *p != ':')) {
         return NULL;
+    }
+    if (unset_extended) {
+        next = 0;
+    } else if (set_extended) {
+        next = set_extended;
     }
     *extended = next;
     return p;
