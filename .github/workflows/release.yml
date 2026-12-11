@@ -16,16 +16,16 @@ on:
         required: false
         default: ''
       pr_number:
-        description: 'PR Number'
+        description: 'Deprecated and ignored. Select a checkout with ref.'
         required: false
         type: number
       upload_pypi:
-        description: 'Upload to PyPI'
+        description: 'Upload the source distribution to PyPI'
         type: boolean
         required: false
         default: false
       upload_release:
-        description: 'Upload to release (it only works with a tag ref)'
+        description: 'Deprecated and ignored. Wheels are workflow artifacts.'
         type: boolean
         required: false
         default: false

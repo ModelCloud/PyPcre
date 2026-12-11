@@ -13,6 +13,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
+from itertools import chain
 from pathlib import Path
 
 from setuptools import Extension, setup
@@ -164,6 +165,8 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
                 extend_unique(library_dirs, candidate)
 
     extend_env_paths(library_dirs, "PYPCRE_LIBRARY_DIR")
+    configured_library_dirs = tuple(library_dirs)
+    pkg_config_library_files: list[Path] = []
 
     use_pkg_config = not source_library_files and (
         not is_windows_platform() or is_wsl_environment()
@@ -187,15 +190,30 @@ def collect_build_config() -> dict[str, list[str] | list[tuple[str, str | None]]
             elif flag.startswith("-l") and len(flag) > 2:
                 extend_unique(libraries, flag[2:])
             else:
-                extra_link_args.append(flag)
+                path = Path(flag)
+                if (
+                    path.name.startswith(f"{LIBRARY_BASENAME}.")
+                    and (
+                        path.suffix in LIB_EXTENSIONS
+                        or path.name.startswith(f"{LIBRARY_BASENAME}.so.")
+                    )
+                    and path.is_file()
+                ):
+                    pkg_config_library_files.append(path)
+                else:
+                    extra_link_args.append(flag)
 
     extend_env_paths(libraries, "PYPCRE_LIBRARIES")
 
     if not source_library_files:
-        directory_candidates = [Path(p) for p in library_dirs]
-        directory_candidates.extend(Path(p) for p in discover_library_dirs())
-        for directory in directory_candidates:
-            located = locate_library_file(directory)
+        automatic_library_dirs = [
+            *library_dirs[len(configured_library_dirs):], *discover_library_dirs(),
+        ]
+        for located in chain(
+            (locate_library_file(Path(path)) for path in configured_library_dirs),
+            pkg_config_library_files,
+            (locate_library_file(Path(path)) for path in automatic_library_dirs),
+        ):
             if located is not None:
                 extend_unique(library_files, str(located))
 
