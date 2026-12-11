@@ -371,7 +371,9 @@ the conversion without repeating the flag.
   characters can still take up to `n × match_limit` steps.
 - 🧵 `pcre.configure_threads()`, `pcre.configure_thread_pool()`,
   `shutdown_thread_pool()`, `Flag.THREADS`, and `Flag.NO_THREADS` are available
-  if you want to opt into or restrict threaded execution.
+  if you want to opt into or restrict threaded execution. A
+  `parallel_map(max_workers=...)` override applies to that call.
+  Forked children create their own executor on first use.
 
 ## Documentation 📚
 

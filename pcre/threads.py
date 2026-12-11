@@ -85,26 +85,26 @@ def _max_threads() -> int:
     return max(1, cpu_total // 4)
 
 
+def validate_worker_count(value: int | None) -> int | None:
+    if value is None:
+        return None
+    try:
+        resolved = int(value)
+    except (TypeError, ValueError) as exc:
+        raise TypeError("max_workers must be an int or None") from exc
+    if resolved <= 0:
+        raise ValueError("max_workers must be >= 1")
+    return resolved
+
+
 def _determine_worker_count(value: int | None) -> int:
     maximum = _max_threads()
     if maximum == 0:
         raise RuntimeError(
             "Threaded backend requires at least 8 CPU cores; refusing to create pool"
         )
-    if value is None:
-        return maximum
-
-    try:
-        resolved = int(value)
-    except (TypeError, ValueError) as exc:  # pragma: no cover - defensive conversion
-        raise TypeError("max_workers must be an int or None") from exc
-
-    if resolved <= 0:
-        raise ValueError("max_workers must be >= 1")
-
-    if resolved > maximum:
-        resolved = maximum
-    return resolved
+    requested = validate_worker_count(value)
+    return maximum if requested is None else min(requested, maximum)
 
 
 def _pool_for_target_locked(
@@ -114,10 +114,7 @@ def _pool_for_target_locked(
 
     global _THREAD_POOL
     global _THREAD_POOL_WORKERS
-    global _THREAD_POOL_CONFIG
-
     if _THREAD_POOL is not None and _THREAD_POOL_WORKERS == target:
-        _THREAD_POOL_CONFIG = target
         return _THREAD_POOL, None
 
     old_pool = _THREAD_POOL
@@ -126,7 +123,6 @@ def _pool_for_target_locked(
         thread_name_prefix=_POOL_NAME,
     )
     _THREAD_POOL_WORKERS = target
-    _THREAD_POOL_CONFIG = target
     return _THREAD_POOL, old_pool
 
 
@@ -139,7 +135,7 @@ def ensure_thread_pool(max_workers: int | None = None) -> ThreadPoolExecutor:
     _performance_cpu_total()
     with _THREAD_POOL_LOCK:
         target = _determine_worker_count(
-            max_workers if max_workers is not None else _THREAD_POOL_WORKERS
+            max_workers if max_workers is not None else _THREAD_POOL_CONFIG
         )
         pool, old_pool = _pool_for_target_locked(target)
 
@@ -169,7 +165,7 @@ def _thread_pool_submission(
     try:
         with _THREAD_POOL_LOCK:
             target = _determine_worker_count(
-                max_workers if max_workers is not None else _THREAD_POOL_WORKERS
+                max_workers if max_workers is not None else _THREAD_POOL_CONFIG
             )
             pool, old_pool = _pool_for_target_locked(target)
             yield pool, target
@@ -203,7 +199,7 @@ def configure_thread_pool(
     workers = _determine_worker_count(max_workers)
 
     with _THREAD_POOL_LOCK:
-        _THREAD_POOL_WORKERS = workers
+        _THREAD_POOL_WORKERS = None
         _THREAD_POOL_CONFIG = workers
         pool = _THREAD_POOL
         _THREAD_POOL = None
@@ -231,19 +227,30 @@ def shutdown_thread_pool(*, wait: bool = True) -> None:
 
 
 def get_thread_pool_size() -> int:
-    """Return the current configured worker count (creating defaults if needed)."""
+    """Return the configured worker count, independent of a per-call override."""
 
-    global _THREAD_POOL_CONFIG, _THREAD_POOL_WORKERS
+    global _THREAD_POOL_CONFIG
     snapshot = _THREAD_POOL_CONFIG
-    if snapshot is not None and snapshot == _THREAD_POOL_WORKERS:
+    if snapshot is not None:
         return snapshot
 
     _performance_cpu_total()  # probe outside the lock (see ensure_thread_pool)
     with _THREAD_POOL_LOCK:
-        if _THREAD_POOL_WORKERS is None:
-            _THREAD_POOL_WORKERS = _determine_worker_count(None)
-        _THREAD_POOL_CONFIG = _THREAD_POOL_WORKERS
-        return _THREAD_POOL_WORKERS
+        if _THREAD_POOL_CONFIG is None:
+            _THREAD_POOL_CONFIG = _determine_worker_count(None)
+        return _THREAD_POOL_CONFIG
+
+
+def _reset_pool_after_fork() -> None:
+    global _THREAD_POOL_LOCK, _THREAD_CONTROL_LOCK, _THREAD_POOL, _THREAD_POOL_WORKERS
+    _THREAD_POOL_LOCK = threading.RLock()
+    _THREAD_CONTROL_LOCK = threading.RLock()
+    _THREAD_POOL = None
+    _THREAD_POOL_WORKERS = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_pool_after_fork)
 
 
 def configure_threads(

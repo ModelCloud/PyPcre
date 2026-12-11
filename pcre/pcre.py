@@ -55,6 +55,7 @@ from .re_compat import (
     resolve_endpos,
 )
 from .threads import (
+    _determine_worker_count,
     ensure_thread_pool,
     get_auto_threshold,
     get_thread_default,
@@ -62,6 +63,7 @@ from .threads import (
     register_thread_control,
     submit_thread_pool_tasks,
     threading_supported,
+    validate_worker_count,
 )
 
 _CPattern = _pcre2.Pattern
@@ -1706,8 +1708,10 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
         and (type(flags) is int or type(flags) is Flag)
         and flags == 0
     ):
+        epoch = _MODULE_CACHE_EPOCH
+        config = _DEFAULT_CONFIG
         thread_default = get_thread_default()
-        default_jit, default_compat = _DEFAULT_CONFIG
+        default_jit, default_compat = config
         thread_mode = (
             _THREAD_MODE_AUTO if thread_default else _THREAD_MODE_DISABLED
         )
@@ -1720,9 +1724,9 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
         if state.effective_limit > 0 and cache_input_allowed(pattern):
             state.module_hot = (
                 pattern,
-                _DEFAULT_CONFIG,
+                config,
                 get_thread_default,
-                _MODULE_CACHE_EPOCH,
+                epoch,
                 compiled,
             )
         return compiled
@@ -2029,6 +2033,7 @@ def parallel_map(
     except AttributeError as exc:  # pragma: no cover - defensive guard
         raise ValueError(f"Pattern does not expose method {method_name!r}") from exc
 
+    max_workers = validate_worker_count(max_workers)
     materials = list(subjects)
     if not materials:
         return []
@@ -2120,7 +2125,9 @@ def parallel_map(
     # Pool acquisition and all submissions are one lock-scoped operation.  A
     # concurrent configure_thread_pool() may replace the pool only after this
     # batch has been accepted by the executor.
-    worker_count = max(1, get_thread_pool_size())
+    worker_count = (
+        get_thread_pool_size() if max_workers is None else _determine_worker_count(max_workers)
+    )
     task_count = min(len(materials), worker_count * 2)
     chunk_size = (len(materials) + task_count - 1) // task_count
 
