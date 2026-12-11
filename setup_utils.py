@@ -451,38 +451,11 @@ def _clean_previous_build(destination: Path, build_dir: Path, build_roots: list[
     if not destination.exists():
         return
 
-    env = os.environ.copy()
-    cleaned = False
-
-    if build_dir.exists():
-        cmake_cache = build_dir / "CMakeCache.txt"
-        cmake_executable = shutil.which("cmake")
-        if cmake_cache.exists() and cmake_executable:
-            cmake_command = ["cmake", "--build", str(build_dir), "--target", "clean"]
-            if _is_windows_platform():
-                cmake_command.extend(["--config", "Release"])
-            try:
-                subprocess.run(cmake_command, cwd=destination, env=env, check=True)
-            except subprocess.CalledProcessError:
-                pass
-            else:
-                cleaned = True
-
-        makefile_exists = any((build_dir / name).exists() for name in ("Makefile", "makefile"))
-        if makefile_exists and shutil.which("make"):
-            for target in ("clean", "distclean"):
-                try:
-                    subprocess.run(["make", target], cwd=build_dir, env=env, check=True)
-                except subprocess.CalledProcessError:
-                    continue
-                else:
-                    cleaned = True
-                    break
-
-    if not cleaned:
-        for candidate in (build_dir, destination / ".libs", destination / "src" / ".libs"):
-            if candidate.is_dir():
-                shutil.rmtree(candidate, ignore_errors=True)
+    # A target clean leaves CMake's generator, compiler, and toolchain cache
+    # behind. The source library gets rebuilt anyway, so configure a fresh tree.
+    for directory in (build_dir, destination / ".libs", destination / "src" / ".libs"):
+        if directory.is_dir():
+            shutil.rmtree(directory)
 
     patterns = _get_library_search_patterns()
 
