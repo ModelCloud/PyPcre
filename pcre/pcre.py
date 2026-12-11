@@ -443,6 +443,7 @@ class Pattern:
     __slots__ = (
         "_groups_hint",
         "_is_c_pattern",
+        "_supports_global_substitute",
         "_literal_findall",
         "_literal_findall_multi",
         "_literal_replace",
@@ -455,6 +456,7 @@ class Pattern:
     def __init__(self, pattern: _CPattern) -> None:
         self._pattern = pattern
         self._is_c_pattern = isinstance(pattern, _CPattern)
+        self._supports_global_substitute = getattr(pattern, "_supports_global_substitute", True)
         self._thread_mode = _THREAD_MODE_DISABLED
         self._thread_mode_lock = RLock()
         try:
@@ -1026,8 +1028,14 @@ class Pattern:
                 )
             ]
 
-        # Empty patterns split at every code point/byte; avoid per-match overhead.
-        if limit is None and type(subject) in (str, bytes) and self.pattern in ("", b""):
+        # Minimal backends have no native progression rules to apply.
+        # Native splitting honors the configured newline convention.
+        if (
+            not self._is_c_pattern
+            and limit is None
+            and type(subject) in (str, bytes)
+            and self.pattern in ("", b"")
+        ):
             if type(subject) is bytes:
                 return (
                     [b""]
@@ -1111,6 +1119,7 @@ class Pattern:
             and type(repl) is type(subject)
             and type(count) is int
             and 0 <= count <= 8
+            and (self._supports_global_substitute or count == 1)
         ):
             replacement_is_text = type(repl) is str
             has_escape = (
@@ -1188,6 +1197,7 @@ class Pattern:
             and type(repl) is type(subject)
             and type(count) is int
             and 0 <= count <= 8
+            and (self._supports_global_substitute or count == 1)
             and ("\\" not in repl if type(repl) is str else b"\\" not in repl)
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
@@ -1207,6 +1217,7 @@ class Pattern:
             and type(repl) is type(subject)
             and type(count) is int
             and 0 <= count <= 8
+            and (self._supports_global_substitute or count == 1)
         ):
             fast_substitute = getattr(self._pattern, "_substitute_python_fast", None)
             if fast_substitute is not None:
@@ -1246,7 +1257,7 @@ class Pattern:
                 else str.__contains__(template, "\\") or str.__contains__(template, "$")
             )
 
-            if limit is None:
+            if limit is None and self._supports_global_substitute:
                 backend_substitute = getattr(self._pattern, "substitute", None)
                 if backend_substitute is not None:
                     # PCRE2's extended replacement syntax only treats ``\\``
@@ -1991,6 +2002,7 @@ def subn(
         and type(repl) is type(string)
         and type(count) is int
         and 0 <= count <= 8
+        and (compiled._supports_global_substitute or count == 1)
         and compiled._is_c_pattern
         and (
             (type(repl) is str and "\\" not in repl and "$" not in repl)
