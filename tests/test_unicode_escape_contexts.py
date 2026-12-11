@@ -89,3 +89,26 @@ def test_unicode_escape_scanner_keeps_alt_verb_labels_in_their_own_context(
     compiled = pcre.compile(source, flags)
     assert compiled.pattern == rewritten
     assert compiled.fullmatch(subject)
+
+
+@pytest.mark.parametrize("flags", [0, pcre.Flag.ALT_EXTENDED_CLASS])
+def test_literal_bracket_inside_perl_set_keeps_following_comment_opaque(flags):
+    source = "(?[[a[] | \\p{Greek}])(?x)# \\Q starts a quote\n\\u0042"
+    expected = "(?[[a[] | \\p{Greek}])(?x)# \\Q starts a quote\n\\x{0042}"
+    compiled = pcre.compile(source, flags | pcre.Flag.COMPAT_UNICODE_ESCAPE)
+    assert compiled.pattern == expected
+    assert compiled.fullmatch("[B")
+    assert compiled.fullmatch("βB")
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029"])
+def test_unicode_separators_terminate_comments_when_options_imply_utf(separator):
+    source = "(*ANY)(?x)# comment" + separator + r"\u0041"
+    expected = "(*ANY)(?x)# comment" + separator + r"\x{0041}"
+    assert raw.translate_unicode_escapes(source, int(pcre.Flag.MATCH_INVALID_UTF)) == expected
+    flags = (
+        pcre.Flag.NO_UTF | pcre.Flag.MATCH_INVALID_UTF | pcre.Flag.COMPAT_UNICODE_ESCAPE
+    )
+    compiled = pcre.compile(source, flags)
+    assert compiled.pattern == expected
+    assert compiled.fullmatch("A")

@@ -672,7 +672,7 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
     int modified = 0;
     char *scopes = buffer + capacity;
     Py_ssize_t depth = 0;
-    int utf = (options & PCRE2_UTF) != 0;
+    int utf = (options & (PCRE2_UTF | PCRE2_MATCH_INVALID_UTF)) != 0;
     uint32_t newline = pattern_newline(src, end, &utf);
     int extended = (options & PCRE2_EXTENDED_MORE) ? 2 :
                    (options & PCRE2_EXTENDED) ? 1 : 0;
@@ -729,7 +729,9 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
         } else if (class_state != 0 && *p != '\\') {
             if (*p == '[' && (copy_through = posix_class_end(p, end)) != NULL) {
                 class_state = 3;
-            } else if (*p == '[' && (nested_classes || perl_class)) {
+            } else if (*p == '[' &&
+                       (perl_class ? class_depth == 1 : nested_classes)) {
+                /* Perl set expressions can nest ordinary classes only. */
                 ++class_depth;
                 class_state = 1;
             } else if (*p == ']' && (class_state == 3 ||
