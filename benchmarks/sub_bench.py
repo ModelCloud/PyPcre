@@ -4,9 +4,9 @@ Head-to-head ``sub`` benchmark of PyPcre vs stdlib ``re`` and the ``regex`` pack
 Run with:
     python3 benchmarks/sub_bench.py
 
-Each workload replaces 100,000 tokens. Times are the best of several runs;
-lower is better. Compiled patterns are reused and PyPcre JIT is enabled by
-default where applicable.
+Each workload replaces 100,000 tokens. The result is the median of three
+batches, using the fastest of seven runs in each batch. Compiled patterns are
+reused and PyPcre JIT is enabled by default where applicable.
 """
 
 from __future__ import annotations
@@ -25,26 +25,29 @@ except ImportError:  # pragma: no cover - optional competitor
 import pcre
 
 
-def _best_ms(fn: Any, runs: int = 7) -> float:
-    times: list[float] = []
-    for _ in range(runs):
-        start = time.perf_counter()
-        fn()
-        times.append((time.perf_counter() - start) * 1000.0)
-    return min(times)
+def _median_best_ms(fn: Any, runs: int = 7, batches: int = 3) -> float:
+    best_times: list[float] = []
+    for _ in range(batches):
+        times: list[float] = []
+        for _ in range(runs):
+            start = time.perf_counter()
+            fn()
+            times.append((time.perf_counter() - start) * 1000.0)
+        best_times.append(min(times))
+    return statistics.median(best_times)
 
 
 def _bench_sub(label: str, pattern: str, repl: str, text: str) -> dict[str, float | None]:
     re_pat = stdlib_re.compile(pattern)
-    re_time = _best_ms(lambda: re_pat.sub(repl, text))
+    re_time = _median_best_ms(lambda: re_pat.sub(repl, text))
 
     regex_time: float | None = None
     if regex is not None:
         regex_pat = regex.compile(pattern)
-        regex_time = _best_ms(lambda: regex_pat.sub(repl, text))
+        regex_time = _median_best_ms(lambda: regex_pat.sub(repl, text))
 
     pc_pat = pcre.compile(pattern)
-    pc_time = _best_ms(lambda: pc_pat.sub(repl, text))
+    pc_time = _median_best_ms(lambda: pc_pat.sub(repl, text))
 
     return {
         "label": label,
