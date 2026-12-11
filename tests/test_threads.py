@@ -323,3 +323,47 @@ def test_shutdown_during_reconfiguration_does_not_recreate_preloaded_executor(mo
         release.set()
         threads_mod.shutdown_thread_pool()
         threads_mod.configure_thread_pool(max_workers=original_workers)
+
+
+def test_performance_probe_timeout_uses_available_cpu_fallback(monkeypatch):
+    monkeypatch.setattr(threads_mod, "_PERFORMANCE_CPU_TOTAL", None)
+    monkeypatch.setattr(threads_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(threads_mod, "_cpu_total", lambda: 16)
+    calls = 0
+
+    def stalled_sysctl(args, *, timeout, **kwargs):
+        nonlocal calls
+        calls += 1
+        assert timeout > 0
+        raise threads_mod.subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(threads_mod.subprocess, "check_output", stalled_sysctl)
+    assert threads_mod._max_threads() == 4
+    assert threads_mod._max_threads() == 4
+    assert calls == 1
+
+
+def test_delayed_probe_cannot_replace_published_cpu_topology(monkeypatch):
+    monkeypatch.setattr(threads_mod, "_PERFORMANCE_CPU_TOTAL", None)
+    monkeypatch.setattr(threads_mod.sys, "platform", "darwin")
+    started = threading.Event()
+    release = threading.Event()
+    caller = threading.current_thread()
+
+    def sysctl(args, *, timeout, **kwargs):
+        if threading.current_thread() is caller:
+            return "8"
+        started.set()
+        assert release.wait(timeout=5)
+        raise threads_mod.subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(threads_mod.subprocess, "check_output", sysctl)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        delayed = worker.submit(threads_mod._performance_cpu_total)
+        try:
+            assert started.wait(timeout=5)
+            assert threads_mod._performance_cpu_total() == 8
+        finally:
+            release.set()
+        assert delayed.result(timeout=5) == 8
+    assert threads_mod._performance_cpu_total() == 8

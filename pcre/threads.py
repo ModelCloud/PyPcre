@@ -50,7 +50,7 @@ def _performance_cpu_total() -> int:
         return snapshot
     # Probe outside _THREAD_POOL_LOCK: spawning a subprocess under the
     # process-wide pool lock stalls every other thread touching the pool.
-    # A duplicate concurrent probe is harmless; publication is atomic.
+    # The first completed probe is published for all callers.
     if sys.platform != "darwin":
         result = 0
     else:
@@ -59,12 +59,16 @@ def _performance_cpu_total() -> int:
                 ["sysctl", "-n", "hw.perflevel0.logicalcpu"],
                 text=True,
                 stderr=subprocess.DEVNULL,
+                timeout=1.0,
             )
             result = max(0, int(value.strip()))
-        except (OSError, ValueError, subprocess.CalledProcessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             result = 0
-    _PERFORMANCE_CPU_TOTAL = result
-    return result
+
+    with _THREAD_POOL_LOCK:
+        if _PERFORMANCE_CPU_TOTAL is None:
+            _PERFORMANCE_CPU_TOTAL = result
+        return _PERFORMANCE_CPU_TOTAL
 
 
 _THREADS_DEFAULT: bool = threading_supported() and not (
