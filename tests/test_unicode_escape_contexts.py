@@ -59,3 +59,33 @@ def test_global_unicode_compatibility_combines_with_alt_bsux():
         assert pcre.fullmatch(r"\U000003c0", "π", pcre.Flag.ALT_BSUX)
     finally:
         pcre.configure(compat_regex=previous)
+
+
+@pytest.mark.parametrize(
+    ("source", "rewritten", "subject"),
+    [
+        (r"(*MARK:(?x)#\u0061", r"(*MARK:(?x)#\x{0061}", "#a"),
+        (
+            "(*MARK:[)(?x)# \\u0041\n\\u0061",
+            "(*MARK:[)(?x)# \\u0041\n\\x{0061}",
+            "a",
+        ),
+        (
+            r"(*MARK:\Q)[(?x\E\u0041)#\u0061",
+            r"(*MARK:\Q)[(?x\E\x{0041})#\x{0061}",
+            "#a",
+        ),
+        (
+            "(?x)(*MARK:A# \\u0041\nB)\\u0061",
+            "(?x)(*MARK:A# \\u0041\nB)\\x{0061}",
+            "a",
+        ),
+    ],
+)
+def test_unicode_escape_scanner_keeps_alt_verb_labels_in_their_own_context(
+    source, rewritten, subject
+):
+    flags = pcre.Flag.ALT_VERBNAMES | pcre.Flag.COMPAT_UNICODE_ESCAPE
+    compiled = pcre.compile(source, flags)
+    assert compiled.pattern == rewritten
+    assert compiled.fullmatch(subject)
