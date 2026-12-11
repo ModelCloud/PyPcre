@@ -316,6 +316,8 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
 - `Pattern` mirrors `re.Pattern` attributes like `.pattern`, `.groupindex`,
   and `.groups`, while `Match` objects surface the familiar `.re`, `.string`,
   `.pos`, `.endpos`, `.lastindex`, `.lastgroup`, `.regs`, and `.expand()` API.
+  Capture accessors accept group names and numbers, including objects with
+  `__index__`.
 - Substitution helpers enforce the same type rules as the standard library
   `re` module: string patterns require string replacements, byte patterns
   require bytes-like replacements, and callable replacements receive the

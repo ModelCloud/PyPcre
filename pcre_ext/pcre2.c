@@ -466,8 +466,8 @@ resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
         *index = 0;
         return 0;
     }
-    if (PyLong_Check(key)) {
-        Py_ssize_t value = PyLong_AsSsize_t(key);
+    if (PyIndex_Check(key)) {
+        Py_ssize_t value = PyNumber_AsSsize_t(key, PyExc_IndexError);
         if (value == -1 && PyErr_Occurred()) {
             return -1;
         }
