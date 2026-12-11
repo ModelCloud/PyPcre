@@ -444,7 +444,9 @@ the conversion without repeating the flag.
   the default executor and at most one executor for a different override size.
   Reapplying the same effective configuration keeps both executors warm. Calls
   from a PyPcre worker retire executors without waiting for queued work to finish.
-  Forked children create their own executor on first use.
+  Tiny batches of built-in text or bytes and canonical lookups with one
+  effective worker run inline. Forked children create their own executor on
+  first use.
 
 ## Native ABI iteration
 
