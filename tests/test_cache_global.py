@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -163,3 +166,55 @@ def test_global_cache_shares_only_immutable_code_between_thread_policies() -> No
     assert result["enabled"][1] == result["disabled"][1]
     assert result["enabled"][2] == "enabled"
     assert result["disabled"][2] == "disabled"
+
+
+@pytest.mark.skipif(
+    "fork" not in multiprocessing.get_all_start_methods(), reason="requires fork"
+)
+def test_fork_child_can_compile_and_clear_while_a_parent_thread_owns_cache_locks():
+    result = _run_global_cache_script(
+        textwrap.dedent(
+            """
+            import json
+            import multiprocessing
+            import threading
+
+            import pcre
+            from pcre import cache
+
+            pcre.configure(jit=False)
+            pcre.set_cache_limit(4)
+            locked = threading.Event()
+            release = threading.Event()
+
+            def hold_cache_locks():
+                with cache._GLOBAL_STATE.lock, cache._CACHE_EPOCH_LOCK, cache._CACHE_CONTROL_LOCK:
+                    locked.set()
+                    assert release.wait(5)
+
+            def child_task():
+                assert pcre.compile("forked-cache").fullmatch("forked-cache")
+                pcre.clear_cache()
+                assert pcre.get_cache_limit() == 4
+
+            worker = threading.Thread(target=hold_cache_locks)
+            worker.start()
+            child = multiprocessing.get_context("fork").Process(target=child_task)
+            try:
+                assert locked.wait(5)
+                child.start()
+            finally:
+                release.set()
+                worker.join(5)
+
+            child.join(5)
+            if child.is_alive():
+                child.terminate()
+                child.join()
+                raise RuntimeError("forked child could not acquire cache lock")
+
+            print(json.dumps({"child_exitcode": child.exitcode}))
+            """
+        )
+    )
+    assert result["child_exitcode"] == 0

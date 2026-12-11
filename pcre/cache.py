@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 from enum import Enum
 from threading import RLock, local
 from typing import Any, Callable, TypeVar, cast
@@ -97,6 +98,19 @@ class _GlobalCacheState:
 _THREAD_LOCAL = _ThreadCacheState()
 _GLOBAL_STATE = _GlobalCacheState()
 _CACHE_STRATEGY = _CacheStrategy.THREAD_LOCAL
+
+
+def _reset_cache_locks_after_fork() -> None:
+    # A lock may have been held by a thread that only exists in the parent.
+    global _CACHE_EPOCH_LOCK, _CACHE_CONTROL_LOCK
+    _CACHE_EPOCH_LOCK = RLock()
+    _CACHE_CONTROL_LOCK = RLock()
+    _GLOBAL_STATE.lock = RLock()
+
+
+if hasattr(os, "register_at_fork") and not globals().get("_CACHE_FORK_REGISTERED", False):
+    os.register_at_fork(after_in_child=_reset_cache_locks_after_fork)
+    _CACHE_FORK_REGISTERED = True
 
 
 def _normalize_strategy(value: str) -> _CacheStrategy:
