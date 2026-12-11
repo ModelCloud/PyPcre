@@ -16,11 +16,17 @@ import pcre_ext_c
 import pytest
 
 
+@pytest.fixture(params=[True, False], ids=["jit", "nojit"])
+def jit(request):
+    if request.param:
+        request.getfixturevalue("require_jit_backend")
+    return request.param
+
+
 def _compile(pattern, *, jit):
     return pcre_ext_c.compile(pattern, jit=jit)
 
 
-@pytest.mark.parametrize("jit", [True, False], ids=["jit", "nojit"])
 class TestMatchAnchoring:
     def test_match_rejects_non_start_occurrence(self, jit):
         # No literal first character, so the has_first_literal fast path
@@ -39,7 +45,6 @@ class TestMatchAnchoring:
         assert pattern.match("X2025-10-08") is None
 
 
-@pytest.mark.parametrize("jit", [True, False], ids=["jit", "nojit"])
 class TestFullmatchAnchoring:
     def test_fullmatch_exact_span(self, jit):
         pattern = _compile(rb"\d{4}-\d{2}-\d{2}", jit=jit)
@@ -94,7 +99,6 @@ class TestFullmatchAnchoring:
         assert match.span() == (0, 1)
 
 
-@pytest.mark.parametrize("jit", [True, False], ids=["jit", "nojit"])
 class TestEndposWithTrailingContent:
     """endpos must be respected even when the subject buffer is longer."""
 

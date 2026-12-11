@@ -18,8 +18,14 @@ _ALIAS_FLAG_NAMES = sorted(
 
 
 @pytest.mark.parametrize("flag_name", _CANONICAL_FLAG_NAMES)
-def test_compile_accepts_each_canonical_flag(flag_name: str) -> None:
+def test_compile_accepts_each_canonical_flag(
+    flag_name: str, jit_backend_available: bool
+) -> None:
     flag = pcre.Flag[flag_name]
+    if flag is pcre.Flag.JIT and not jit_backend_available:
+        with pytest.raises(pcre.PcreErrorJitBadoption):
+            pcre.compile(b"a", flags=flag)
+        return
     try:
         compiled = pcre.compile(b"a", flags=flag)
     except pcre.PcreError as exc:
