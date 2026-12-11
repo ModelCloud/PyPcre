@@ -331,9 +331,16 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
             (subject[offset] & 0xc0u) == 0x80u) {
             return -1;
         }
-        result = pcre2_match(pattern->code, subject, length, offset, options,
-                             state->match_data, state->match_context);
-        if (result == PCRE2_ERROR_JIT_STACKLIMIT) {
+        if ((options & (PCRE2_NO_UTF_CHECK | PCRE2_NO_JIT)) == PCRE2_NO_UTF_CHECK) {
+            result = pcre2_jit_match(pattern->code, subject, length, offset,
+                                     PCRE2_NOTEMPTY, state->match_data,
+                                     state->match_context);
+        } else {
+            result = pcre2_match(pattern->code, subject, length, offset, options,
+                                 state->match_data, state->match_context);
+        }
+        if (result == PCRE2_ERROR_JIT_BADOPTION ||
+            result == PCRE2_ERROR_JIT_STACKLIMIT) {
             options |= PCRE2_NO_JIT;
             result = pcre2_match(pattern->code, subject, length, offset, options,
                                  state->match_data, state->match_context);
