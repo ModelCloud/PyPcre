@@ -508,6 +508,7 @@ to the architecture of the Python extension target and honors an explicit
 
 When `pkg-config` is available, the build automatically picks up the
 required include and link flags via `pkg-config --cflags/--libs libpcre2-8`.
+Set `PKG_CONFIG` to use a target-specific executable.
 Without `pkg-config`, the build script scans common installation prefixes for
 Linux distributions (Debian, Ubuntu, Fedora/RHEL/CentOS, openSUSE, Alpine),
 FreeBSD, and macOS (including Homebrew) to locate the headers and

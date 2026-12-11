@@ -145,24 +145,13 @@ def _get_library_search_patterns() -> tuple[str, ...]:
     return _require_config(_LIBRARY_SEARCH_PATTERNS, "LIBRARY_SEARCH_PATTERNS")  # type: ignore[return-value]
 
 
-def _run_pkg_config(*args: str) -> list[str]:
+def _pkg_config_output(*args: str) -> str | None:
+    configured = os.environ.get("PKG_CONFIG", "").strip()
+    executable = shutil.which(configured) if configured else None
+    command = [executable] if executable else shlex.split(configured or "pkg-config")
     try:
         result = subprocess.run(
-            ["pkg-config", *args, "libpcre2-8"],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return []
-    return shlex.split(result.stdout.strip())
-
-
-def _run_pkg_config_var(argument: str) -> str | None:
-    try:
-        result = subprocess.run(
-            ["pkg-config", argument, "libpcre2-8"],
+            [*command, *args, "libpcre2-8"],
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -171,6 +160,14 @@ def _run_pkg_config_var(argument: str) -> str | None:
     except (FileNotFoundError, subprocess.CalledProcessError):
         return None
     return result.stdout.strip() or None
+
+
+def _run_pkg_config(*args: str) -> list[str]:
+    return shlex.split(_pkg_config_output(*args) or "")
+
+
+def _run_pkg_config_var(argument: str) -> str | None:
+    return _pkg_config_output(argument)
 
 
 def _run_command(command: list[str]) -> str | None:

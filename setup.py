@@ -436,7 +436,13 @@ class PyPcreWheel(bdist_wheel):
 EXTENSION = Extension(
     name="pcre_ext_c",
     sources=MODULE_SOURCES,
-    depends=["pyproject.toml", "setup.py", "setup_utils.py"],
+    depends=[
+        "pyproject.toml",
+        "setup.py",
+        "setup_utils.py",
+        "pcre/include/pypcre_abi.h",
+        *sorted(path.relative_to(ROOT_DIR).as_posix() for path in PCRE_EXT_DIR.glob("*.h")),
+    ],
 )
 
 setup(

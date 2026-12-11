@@ -304,3 +304,11 @@ def test_source_archive_honors_fixed_build_epoch(setup_module, tmp_path, monkeyp
             assert archive.extractfile(member).read() == b"source package\n"
         manifests.append(Path(path).read_bytes())
     assert manifests[0] == manifests[1]
+
+
+def test_extension_declares_native_header_dependencies(setup_module):
+    dependencies = set(setup_module.EXTENSION.depends)
+    assert "pcre/include/pypcre_abi.h" in dependencies
+    assert {
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "pcre_ext").glob("*.h")
+    } <= dependencies
