@@ -393,6 +393,8 @@ the conversion without repeating the flag.
   `parallel_map(max_workers=...)` override applies to that call. Its worker
   count accepts integers and objects implementing `__index__`. PyPcre retains
   the default executor and at most one executor for a different override size.
+  Reapplying the same effective configuration keeps both executors warm. Calls
+  from a PyPcre worker retire executors without waiting for queued work to finish.
   Forked children create their own executor on first use.
 
 ## Native ABI iteration

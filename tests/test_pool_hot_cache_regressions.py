@@ -141,3 +141,47 @@ def test_default_and_override_executors_are_reused(monkeypatch):
         assert constructed == [1]
     finally:
         pcre.configure_thread_pool(max_workers=original)
+
+
+@pytest.mark.skipif(not threads.threading_supported(), reason="requires a thread pool")
+@pytest.mark.parametrize("operation", ["configure", "shutdown"])
+def test_pool_worker_can_retire_its_executor(operation):
+    original = threads.get_thread_pool_size()
+    configured = pcre.configure_thread_pool(max_workers=2)
+    try:
+        if configured < 2:
+            pytest.skip("requires at least two available pool workers")
+        pcre.configure_thread_pool(max_workers=1)
+
+        class RetiringPattern(pcre.Pattern):
+            def search(self, subject, **kwargs):
+                if operation == "configure":
+                    pcre.configure_thread_pool(max_workers=2)
+                else:
+                    pcre.shutdown_thread_pool()
+                return super().search(subject, **kwargs)
+
+        pattern = RetiringPattern(pcre.compile("a")._pattern)
+        pattern.enable_threads()
+        matches = pattern.parallel_map(["a"] * 9)
+        assert [m.group() for m in matches] == ["a"] * 9
+    finally:
+        pcre.shutdown_thread_pool()
+        pcre.configure_thread_pool(max_workers=original)
+
+
+@pytest.mark.skipif(not threads.threading_supported(), reason="requires a thread pool")
+def test_identical_config_retains_default_and_override_executors():
+    original = threads.get_thread_pool_size()
+    configured = pcre.configure_thread_pool(max_workers=2, preload=True)
+    try:
+        if configured < 2:
+            pytest.skip("requires at least two available pool workers")
+        default = threads.ensure_thread_pool()
+        override = threads.ensure_thread_pool(1)
+        pcre.configure_thread_pool(max_workers=2, preload=True)
+        assert threads.ensure_thread_pool() is default
+        assert threads.ensure_thread_pool(1) is override
+    finally:
+        pcre.shutdown_thread_pool()
+        pcre.configure_thread_pool(max_workers=original)
