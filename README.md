@@ -453,8 +453,9 @@ the conversion without repeating the flag.
   Reapplying the same effective configuration keeps both executors warm. Calls
   from a PyPcre worker retire executors without waiting for queued work to finish.
   Tiny batches of built-in text or bytes and canonical lookups with one
-  effective worker run inline. Forked children create their own executor on
-  first use.
+  effective worker run inline, including lookups of supported buffer subjects.
+  Workers use the same literal `findall` specializations as single calls.
+  Forked children create their own executor on first use.
 
 ## Native ABI iteration
 

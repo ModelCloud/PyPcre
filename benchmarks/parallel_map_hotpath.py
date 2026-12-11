@@ -36,12 +36,6 @@ import pcre_ext_c
 from pcre import pcre as core
 
 
-SUBJECT_COUNT = int(os.getenv("PYPCRE_PARALLEL_SUBJECTS", "16"))
-SUBJECT_SIZE = int(os.getenv("PYPCRE_PARALLEL_SIZE", str(1024 * 1024)))
-RUNS = int(os.getenv("PYPCRE_PARALLEL_RUNS", "5"))
-WORKERS = int(os.getenv("PYPCRE_PARALLEL_WORKERS", "12"))
-
-
 def _topology() -> str:
     if sys.platform != "darwin":
         return "topology=non-darwin"
@@ -57,10 +51,10 @@ def _topology() -> str:
     return f"performance_logical={values[0]} efficiency_logical={values[1]}"
 
 
-def _best_ms(fn: Callable[[], object]) -> float:
+def _best_ms(fn: Callable[[], object], runs: int) -> float:
     callable_fn = fn  # Keep the timed call outside the loop's attribute lookup.
     best = float("inf")
-    for _ in range(RUNS):
+    for _ in range(runs):
         started = time.perf_counter()
         callable_fn()
         best = min(best, (time.perf_counter() - started) * 1000.0)
@@ -75,14 +69,30 @@ def main() -> int:
     method = args.method
     flags = {"auto": 0, "on": pcre.Flag.JIT, "off": pcre.Flag.NO_JIT}[args.jit]
 
+    def positive_setting(name: str, default: int) -> int:
+        try:
+            value = int(os.getenv(name, str(default)))
+        except ValueError:
+            parser.error(f"{name} must be a positive integer")
+        if value < 1:
+            parser.error(f"{name} must be a positive integer")
+        return value
+
+    subject_count = positive_setting("PYPCRE_PARALLEL_SUBJECTS", 16)
+    subject_size = positive_setting("PYPCRE_PARALLEL_SIZE", 1024 * 1024)
+    runs = positive_setting("PYPCRE_PARALLEL_RUNS", 5)
+    workers = positive_setting("PYPCRE_PARALLEL_WORKERS", 12)
+    width = len(str(subject_count - 1))
+    if subject_size < width:
+        parser.error("PYPCRE_PARALLEL_SIZE is too short for unique markers")
+
     pattern = pcre.compile(r"\d+", pcre.Flag.THREADS | flags)
-    width = len(str(SUBJECT_COUNT))
-    markers = [f"{index:0{width}d}" for index in range(SUBJECT_COUNT)]
-    subjects = ["x" * (SUBJECT_SIZE - width) + marker for marker in markers]
+    markers = [f"{index:0{width}d}" for index in range(subject_count)]
+    subjects = ["x" * (subject_size - width) + marker for marker in markers]
     run_one = getattr(pattern, method)
     serial = lambda: [run_one(subject) for subject in subjects]
     parallel = lambda: pattern.parallel_map(
-        subjects, method=method, max_workers=WORKERS
+        subjects, method=method, max_workers=workers
     )
 
     dispatch = "inline"
@@ -111,12 +121,12 @@ def main() -> int:
     with patch.object(core, "submit_thread_pool_tasks", record_submission):
         verify(parallel())
 
-    serial_ms = _best_ms(serial)
-    parallel_ms = _best_ms(parallel)
+    serial_ms = _best_ms(serial, runs)
+    parallel_ms = _best_ms(parallel, runs)
     print(
-        f"{_topology()} method={method} subjects={SUBJECT_COUNT} size={SUBJECT_SIZE} "
-        f"workers_requested={WORKERS} dispatch={dispatch} "
-        f"pool_capacity={pool_capacity} tasks={task_count} runs={RUNS} "
+        f"{_topology()} method={method} subjects={subject_count} size={subject_size} "
+        f"workers_requested={workers} dispatch={dispatch} "
+        f"pool_capacity={pool_capacity} tasks={task_count} runs={runs} "
         f"python={sys.version.split()[0]} "
         f"pcre2={pcre_ext_c.get_library_version().split()[0]} jit={pattern.jit} "
         f"gil_enabled={getattr(sys, '_is_gil_enabled', lambda: True)()} "
