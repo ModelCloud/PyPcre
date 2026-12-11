@@ -325,7 +325,8 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
 The [`regex`](https://pypi.org/project/regex/) package interprets
 `\uXXXX` and `\UXXXXXXXX` escapes as UTF-8 code points, while PCRE2 expects
 hexadecimal escapes to use the `\x{...}` form. Enable `Flag.COMPAT_UNICODE_ESCAPE` to
-translate those escapes automatically when compiling patterns:
+translate those escapes automatically when compiling patterns. Escapes inside
+`\Q...\E` literal text and extended-mode comments retain their original spelling.
 
 ```python
 from pcre import compile, Flag
