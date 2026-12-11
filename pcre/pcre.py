@@ -1014,13 +1014,13 @@ class Pattern:
                 raise TypeError("pattern and subject must both be text or both be bytes-like")
             return [
                 coerce_subject_slice(
-                    subject, 0, len(subject), is_bytes=subject_is_bytes
+                    subject, 0, None, is_bytes=subject_is_bytes
                 )
             ]
 
         # Empty patterns split at every code point/byte; avoid per-match overhead.
-        if limit is None and self.pattern in ("", b""):
-            if is_bytes_like(subject):
+        if limit is None and type(subject) in (str, bytes) and self.pattern in ("", b""):
+            if type(subject) is bytes:
                 return (
                     [b""]
                     + [bytes(subject[i : i + 1]) for i in range(len(subject))]
@@ -1069,7 +1069,7 @@ class Pattern:
 
         parts.append(
             coerce_subject_slice(
-                subject, last_end, len(subject), is_bytes=subject_is_bytes
+                subject, last_end, None, is_bytes=subject_is_bytes
             )
         )
         return parts
@@ -1353,7 +1353,7 @@ class Pattern:
 
         parts.append(
             coerce_subject_slice(
-                subject, last_end, len(subject), is_bytes=subject_is_bytes
+                subject, last_end, None, is_bytes=subject_is_bytes
             )
         )
         result = join_parts(parts, is_bytes=subject_is_bytes)
