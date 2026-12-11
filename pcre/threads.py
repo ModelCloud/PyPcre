@@ -230,22 +230,27 @@ def configure_thread_pool(
     """Set the shared executor size used by :func:`parallel_map`.
 
     Returns the effective worker count after applying the update.
+    With ``preload=True``, create the default executor immediately. Workers
+    still start when tasks are submitted.
     """
 
     global _THREAD_POOL_CONFIG
 
     workers = _determine_worker_count(max_workers)
-
-    with _THREAD_POOL_LOCK:
-        current_workers = _determine_worker_count(_THREAD_POOL_CONFIG)
-        pools = _detach_pools_locked() if workers != current_workers else ()
-        _THREAD_POOL_CONFIG = workers
-
-    for pool in pools:
-        _shutdown_pool(pool)
-
-    if preload:
-        ensure_thread_pool()
+    preload = bool(preload)
+    pools = ()
+    try:
+        with _THREAD_POOL_LOCK:
+            current_workers = _determine_worker_count(_THREAD_POOL_CONFIG)
+            pools = _detach_pools_locked() if workers != current_workers else ()
+            _THREAD_POOL_CONFIG = workers
+            if preload:
+                _, replaced = _pool_for_target_locked(workers, workers)
+                if replaced is not None:
+                    pools += (replaced,)
+    finally:
+        for pool in pools:
+            _shutdown_pool(pool)
 
     return workers
 

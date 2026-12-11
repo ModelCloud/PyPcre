@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -277,3 +278,48 @@ def test_thread_threshold_accepts_integer_index():
         assert threads_mod.get_auto_threshold() == 0
     finally:
         threads_mod.configure_threads(threshold=old)
+
+
+@_requires_thread_backend
+def test_shutdown_during_reconfiguration_does_not_recreate_preloaded_executor(monkeypatch):
+    original_workers = threads_mod.get_thread_pool_size()
+    retiring = threading.Event()
+    started = threading.Event()
+    release = threading.Event()
+    shutdown_pool = threads_mod._shutdown_pool
+    try:
+        if threads_mod.configure_thread_pool(max_workers=2) < 2:
+            pytest.skip("requires two available PyPcre workers")
+        threads_mod.configure_thread_pool(max_workers=1, preload=True)
+        original = threads_mod.ensure_thread_pool()
+
+        def observed_shutdown(pool, *, wait=True):
+            if pool is original:
+                retiring.set()
+            shutdown_pool(pool, wait=wait)
+
+        def task():
+            started.set()
+            return release.wait(timeout=5)
+
+        monkeypatch.setattr(threads_mod, "_shutdown_pool", observed_shutdown)
+        active = original.submit(task)
+        assert started.wait(timeout=5)
+        with ThreadPoolExecutor(max_workers=1) as external:
+            pending = external.submit(
+                threads_mod.configure_thread_pool, max_workers=2, preload=True
+            )
+            try:
+                assert retiring.wait(timeout=5)
+                assert threads_mod.get_thread_pool_size() == 2
+                threads_mod.shutdown_thread_pool()
+                assert threads_mod._THREAD_POOL is None
+            finally:
+                release.set()
+            assert pending.result(timeout=5) == 2
+        assert active.result(timeout=5)
+        assert threads_mod._THREAD_POOL is None
+    finally:
+        release.set()
+        threads_mod.shutdown_thread_pool()
+        threads_mod.configure_thread_pool(max_workers=original_workers)
