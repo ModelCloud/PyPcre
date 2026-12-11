@@ -384,3 +384,76 @@ def test_abi_exhausted_iterator_releases_match_storage():
         assert _malloc_used() - before < 4 * 1024 * 1024
     finally:
         api.iterator_free(iterator)
+
+
+@pytest.mark.parametrize("prefix", [b"", b"(*NO_JIT)"])
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        ("é β".encode("utf-8"), [(0, 2), (3, 5)]),
+        (b"ab \xff cd", [(0, 2), (5, 7)]),
+        (b"\x80 ab", [(2, 4)]),
+    ],
+)
+def test_abi_tolerant_stream_handles_valid_and_invalid_utf(prefix, subject, expected):
+    api = _api()
+    expression = prefix + rb"\p{L}+"
+    match_invalid_utf = 0x04000000
+    pattern = api.compile(expression, len(expression), match_invalid_utf, None, 0)
+    assert pattern
+    streamed = []
+
+    def visit(_context, start, end):
+        streamed.append((start, end))
+        return 0
+
+    callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)(visit)
+    iterator = api.iterator_create(pattern, subject, len(subject))
+    assert iterator
+    start = ctypes.c_size_t()
+    end = ctypes.c_size_t()
+    try:
+        assert api.for_each_match(pattern, subject, len(subject), callback, None) == 0
+        assert streamed == expected
+        for span in expected:
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+            assert (start.value, end.value) == span
+        assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
+    finally:
+        api.iterator_free(iterator)
+        api.free(pattern)
+
+
+def test_abi_tolerant_interpreter_stream_scales_on_valid_utf():
+    from time import process_time
+
+    api = _api()
+    expression = rb"(*NO_JIT)\w+"
+    match_invalid_utf = 0x04000000
+    pattern = api.compile(expression, len(expression), match_invalid_utf, None, 0)
+    assert pattern
+
+    def scan(count):
+        subject = b"a " * count
+        iterator = api.iterator_create(pattern, subject, len(subject))
+        assert iterator
+        start = ctypes.c_size_t()
+        end = ctypes.c_size_t()
+        start_out = ctypes.byref(start)
+        end_out = ctypes.byref(end)
+        try:
+            before = process_time()
+            for _ in range(count):
+                assert api.iterator_next(iterator, start_out, end_out) == 1
+            assert api.iterator_next(iterator, start_out, end_out) == 0
+            assert (start.value, end.value) == (2 * count - 2, 2 * count - 1)
+            return process_time() - before
+        finally:
+            api.iterator_free(iterator)
+
+    try:
+        small = min(scan(8_000) for _ in range(2))
+        large = min(scan(32_000) for _ in range(2))
+        assert large < small * 10
+    finally:
+        api.free(pattern)

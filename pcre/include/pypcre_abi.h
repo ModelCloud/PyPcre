@@ -97,8 +97,9 @@ typedef struct {
 
     /*
      * Return 1 with the next non-empty span, 0 on exhaustion, or -1 on error.
-     * The snapshot is validated once. Exhaustion and match errors are terminal
-     * and release the match state and retained pattern reference immediately.
+     * Valid UTF-8 snapshots are validated once. A tolerant scan of invalid UTF
+     * may need to revalidate portions of its input. Match errors and exhaustion
+     * are terminal and release the match state and retained pattern reference.
      */
     int (*iterator_next)(pypcre_match_iterator *iterator,
                           size_t *start, size_t *end);

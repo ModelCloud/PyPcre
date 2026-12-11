@@ -28,7 +28,9 @@
 
 struct pypcre_pattern {
     pcre2_code *code;
+    pcre2_code *strict_utf_code;
     int jit;
+    int strict_utf_jit;
     int match_invalid_utf;
     uint64_t id;
     _Atomic size_t references;
@@ -225,7 +227,7 @@ static pypcre_match_state *match_state_create(pypcre_pattern *pattern)
         return NULL;
     }
     /* PCRE2 builds without JIT cannot allocate a JIT stack. */
-    if (pattern->jit) {
+    if (pattern->jit || pattern->strict_utf_jit) {
         state->jit_stack = pcre2_jit_stack_create(32 * 1024, 1024 * 1024, NULL);
         if (state->jit_stack != NULL) {
             pcre2_jit_stack_assign(state->match_context, NULL, state->jit_stack);
@@ -290,6 +292,13 @@ static void match_state_release(pypcre_match_state *state)
     }
 }
 
+static int abi_compile_jit(pcre2_code *code)
+{
+    PCRE2_SIZE size = 0;
+    return pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0 &&
+           pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &size) == 0 && size > 0;
+}
+
 static pypcre_pattern *abi_compile(const char *pattern, size_t length,
                                    uint32_t options, char *errbuf,
                                    size_t errcap)
@@ -323,10 +332,7 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
         return NULL;
     }
     if (jit_available) {
-        PCRE2_SIZE jit_size = 0;
-        jit = pcre2_jit_compile(code, PCRE2_JIT_COMPLETE) == 0 &&
-              pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size) == 0 &&
-              jit_size > 0;
+        jit = abi_compile_jit(code);
     } else {
         jit_warn_unavailable();
     }
@@ -339,6 +345,19 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
     atomic_init(&handle->references, 1);
     handle->jit = jit;
     handle->match_invalid_utf = (options & PCRE2_MATCH_INVALID_UTF) != 0;
+    uint32_t has_byte_match = 0;
+    if (handle->match_invalid_utf &&
+        pcre2_pattern_info(code, PCRE2_INFO_HASBACKSLASHC, &has_byte_match) == 0 &&
+        !has_byte_match) {
+        /* Tolerant interpreted matching rescans for invalid UTF on every
+         * call. Streaming can use strict UTF after a successful validation
+         * when the pattern cannot end inside a UTF character. */
+        handle->strict_utf_code = pcre2_compile(
+            (PCRE2_SPTR)pattern, length, compile_options & ~PCRE2_MATCH_INVALID_UTF,
+            &error_code, &error_offset, NULL);
+        handle->strict_utf_jit = jit_available && handle->strict_utf_code != NULL &&
+                                 abi_compile_jit(handle->strict_utf_code);
+    }
     handle->id = atomic_fetch_add_explicit(&pattern_counter, 1,
                                            memory_order_relaxed);
     return handle;
@@ -348,6 +367,7 @@ static void abi_free(pypcre_pattern *pattern)
 {
     if (pattern != NULL &&
         atomic_fetch_sub_explicit(&pattern->references, 1, memory_order_acq_rel) == 1) {
+        pcre2_code_free(pattern->strict_utf_code);
         pcre2_code_free(pattern->code);
         free(pattern);
     }
@@ -372,7 +392,7 @@ static int abi_next_match(pypcre_pattern *pattern, const uint8_t *subject,
     if (state == NULL) {
         return -1;
     }
-    if (state->jit_stack != NULL) {
+    if (pattern->jit && state->jit_stack != NULL) {
         result = pcre2_jit_match(pattern->code, subject, length, *offset,
                                  PCRE2_NOTEMPTY, state->match_data,
                                  state->match_context);
@@ -412,40 +432,73 @@ static uint32_t abi_capture_count(const pypcre_pattern *pattern)
     return count;
 }
 
-static int abi_scan_next(pypcre_pattern *pattern, pypcre_match_state *state,
-                         const uint8_t *subject, size_t length, size_t *offset,
-                         uint32_t *options, size_t *start, size_t *end)
+typedef struct {
+    pcre2_code *code;
+    size_t offset;
+    uint32_t options;
+} pypcre_scan;
+
+static uint32_t abi_scan_options(const pypcre_pattern *pattern,
+                                 const pypcre_match_state *state,
+                                 const pcre2_code *code)
 {
-    while (*offset <= length) {
+    int jit = code == pattern->code ? pattern->jit : pattern->strict_utf_jit;
+    return PCRE2_NOTEMPTY | (!jit || state->jit_stack == NULL ? PCRE2_NO_JIT : 0);
+}
+
+static pypcre_scan abi_scan_start(const pypcre_pattern *pattern,
+                                  const pypcre_match_state *state)
+{
+    pcre2_code *code = pattern->strict_utf_code != NULL
+        ? pattern->strict_utf_code : pattern->code;
+    return (pypcre_scan){code, 0, abi_scan_options(pattern, state, code)};
+}
+
+static int abi_scan_next(pypcre_pattern *pattern, pypcre_match_state *state,
+                         const uint8_t *subject, size_t length, pypcre_scan *scan,
+                         size_t *start, size_t *end)
+{
+    while (scan->offset <= length) {
         PCRE2_SIZE *ovector;
         int result;
+        int strict = scan->code != pattern->code;
 
         /* A byte-oriented match can leave us inside a multibyte character. */
-        if (*offset < length && !pattern->match_invalid_utf &&
-            (subject[*offset] & 0xc0u) == 0x80u) {
+        if (scan->offset < length &&
+            (!pattern->match_invalid_utf ||
+             (strict && (scan->options & PCRE2_NO_UTF_CHECK))) &&
+            (subject[scan->offset] & 0xc0u) == 0x80u) {
             return -1;
         }
-        if ((*options & (PCRE2_NO_UTF_CHECK | PCRE2_NO_JIT)) == PCRE2_NO_UTF_CHECK) {
-            result = pcre2_jit_match(pattern->code, subject, length, *offset,
+        if ((scan->options & (PCRE2_NO_UTF_CHECK | PCRE2_NO_JIT)) == PCRE2_NO_UTF_CHECK) {
+            result = pcre2_jit_match(scan->code, subject, length, scan->offset,
                                      PCRE2_NOTEMPTY, state->match_data,
                                      state->match_context);
         } else {
-            result = pcre2_match(pattern->code, subject, length, *offset, *options,
-                                 state->match_data, state->match_context);
+            result = pcre2_match(scan->code, subject, length, scan->offset,
+                                 scan->options, state->match_data, state->match_context);
         }
         if (result == PCRE2_ERROR_JIT_BADOPTION ||
             result == PCRE2_ERROR_JIT_STACKLIMIT) {
-            *options |= PCRE2_NO_JIT;
-            result = pcre2_match(pattern->code, subject, length, *offset, *options,
-                                 state->match_data, state->match_context);
+            scan->options |= PCRE2_NO_JIT;
+            result = pcre2_match(scan->code, subject, length, scan->offset,
+                                 scan->options, state->match_data, state->match_context);
+        }
+        if (strict && result <= PCRE2_ERROR_UTF8_ERR1 &&
+            result >= PCRE2_ERROR_UTF8_ERR21) {
+            /* The caller requested tolerant semantics. Keep the original
+             * code for this entire scan when the first UTF check fails. */
+            scan->code = pattern->code;
+            scan->options = abi_scan_options(pattern, state, scan->code);
+            continue;
         }
         if (result < 0) {
             return result == PCRE2_ERROR_NOMATCH ? 0 : -1;
         }
 
-        /* The first match validates the entire immutable subject. PCRE2
-         * ignores NO_UTF_CHECK in MATCH_INVALID_UTF mode. */
-        *options |= PCRE2_NO_UTF_CHECK;
+        /* A successful strict match validates the entire immutable subject.
+         * PCRE2 may ignore NO_UTF_CHECK when falling back to tolerant mode. */
+        scan->options |= PCRE2_NO_UTF_CHECK;
         ovector = pcre2_get_ovector_pointer(state->match_data);
         *start = (size_t)ovector[0];
         *end = (size_t)ovector[1];
@@ -453,18 +506,13 @@ static int abi_scan_next(pypcre_pattern *pattern, pypcre_match_state *state,
             if (*start >= length) {
                 return 0;
             }
-            *offset = *start + 1;
+            scan->offset = *start + 1;
             continue;
         }
-        *offset = *end;
+        scan->offset = *end;
         return 1;
     }
     return 0;
-}
-
-static uint32_t abi_scan_options(const pypcre_match_state *state)
-{
-    return PCRE2_NOTEMPTY | (state->jit_stack == NULL ? PCRE2_NO_JIT : 0);
 }
 
 static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
@@ -472,8 +520,8 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
                               void *context)
 {
     pypcre_match_state *state;
-    size_t offset = 0, start, end;
-    uint32_t options;
+    size_t start, end;
+    pypcre_scan scan;
     int result;
 
     if (pattern == NULL || subject == NULL || callback == NULL) {
@@ -483,9 +531,9 @@ static int abi_for_each_match(pypcre_pattern *pattern, const uint8_t *subject,
     if (state == NULL) {
         return -1;
     }
-    options = abi_scan_options(state);
-    while ((result = abi_scan_next(pattern, state, subject, length, &offset,
-                                   &options, &start, &end)) == 1) {
+    scan = abi_scan_start(pattern, state);
+    while ((result = abi_scan_next(pattern, state, subject, length, &scan,
+                                   &start, &end)) == 1) {
         if (callback(context, start, end) != 0) {
             break;
         }
@@ -498,8 +546,7 @@ struct pypcre_match_iterator {
     pypcre_pattern *pattern;
     pypcre_match_state *state;
     size_t length;
-    size_t offset;
-    uint32_t options;
+    pypcre_scan scan;
     int status;
     uint8_t subject[];
 };
@@ -526,8 +573,7 @@ static pypcre_match_iterator *abi_iterator_create(pypcre_pattern *pattern,
     atomic_fetch_add_explicit(&pattern->references, 1, memory_order_relaxed);
     iterator->pattern = pattern;
     iterator->length = length;
-    iterator->offset = 0;
-    iterator->options = abi_scan_options(iterator->state);
+    iterator->scan = abi_scan_start(pattern, iterator->state);
     iterator->status = 1;
     memcpy(iterator->subject, subject, length);
     return iterator;
@@ -542,12 +588,13 @@ static int abi_iterator_next(pypcre_match_iterator *iterator, size_t *start,
     if (iterator->status == 1) {
         iterator->status = abi_scan_next(
             iterator->pattern, iterator->state, iterator->subject, iterator->length,
-            &iterator->offset, &iterator->options, start, end);
+            &iterator->scan, start, end);
         if (iterator->status <= 0) {
             match_state_free(iterator->state);
             iterator->state = NULL;
             abi_free(iterator->pattern);
             iterator->pattern = NULL;
+            iterator->scan.code = NULL;
         }
     }
     return iterator->status;
