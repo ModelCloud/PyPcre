@@ -6983,6 +6983,12 @@ module_snapshot_buffer(PyObject *Py_UNUSED(module), PyObject *subject)
 }
 
 static PyObject *
+module_snapshot_template(PyObject *Py_UNUSED(module), PyObject *template)
+{
+    return template_bytes_from_object(template);
+}
+
+static PyObject *
 module_validate_literal_subject(PyObject *Py_UNUSED(module), PyObject *subject)
 {
     if (validate_literal_subject(subject) < 0) {
@@ -6995,6 +7001,7 @@ static PyMethodDef module_methods[] = {
     {"_has_buffer_protocol", module_has_buffer_protocol, METH_O, NULL},
     {"_buffer_size", module_buffer_size, METH_O, NULL},
     {"_snapshot_buffer", module_snapshot_buffer, METH_O, NULL},
+    {"_snapshot_template", module_snapshot_template, METH_O, NULL},
     {"_validate_literal_subject", module_validate_literal_subject, METH_O, NULL},
     {"compile", (PyCFunction)module_compile, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Compile a pattern into a PCRE2 Pattern object." )},
     {"match", (PyCFunction)module_match, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Match a pattern against the beginning of a string." )},

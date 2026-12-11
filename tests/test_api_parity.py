@@ -862,6 +862,27 @@ def test_simple_buffer_replacement_export(operation):
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+def test_strided_replacement_uses_first_successful_export():
+    class Replacement:
+        def __init__(self):
+            self.exports = 0
+            self.released = 0
+
+        def __buffer__(self, flags):
+            if flags == 0:
+                raise BufferError("this exporter requires structured flags")
+            self.exports += 1
+            return memoryview(b"_!" if self.exports == 1 else b"?!")[::2]
+
+        def __release_buffer__(self, view):
+            self.released += 1
+
+    replacement = Replacement()
+    assert pcre.sub(b"a", replacement, b"a") == b"_"
+    assert replacement.exports == replacement.released == 1
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
 @pytest.mark.parametrize("method", ["split", "sub", "subn"])
 def test_binary_subject_reads_one_export(method):
     class Subject:

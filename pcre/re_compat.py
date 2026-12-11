@@ -27,6 +27,7 @@ from .cache import (
 
 _CRawMatch = _pcre2.Match
 _HAS_BUFFER_PROTOCOL = getattr(_pcre2, "_has_buffer_protocol", None)
+_SNAPSHOT_TEMPLATE = getattr(_pcre2, "_snapshot_template", None)
 _EXPAND_TEMPLATE_LOCAL = local()
 _MAX_GROUPINDEX_CACHE_UNITS = 64 * 1024
 
@@ -258,17 +259,12 @@ def prepare_binary_template(template: Any) -> bytes:
     """Read the stored buffer without calling the exporter's __bytes__ hook."""
     if type(template) is bytes:
         return template
-    if isinstance(template, memoryview) and not template.c_contiguous:
-        return template.tobytes()
-    try:
-        return _pcre2._snapshot_buffer(template)
-    except BufferError:
-        # Structured exports can describe strided replacements, which the
-        # simple contiguous request cannot read directly.
-        with memoryview(template) as view:
-            if not view.c_contiguous:
-                return view.tobytes()
-            return _pcre2._snapshot_buffer(view)
+    if _SNAPSHOT_TEMPLATE is not None:
+        return _SNAPSHOT_TEMPLATE(template)
+    with memoryview(template) as view:
+        if not view.c_contiguous:
+            return view.tobytes()
+        return _pcre2._snapshot_buffer(view)
 
 
 def join_parts(parts: List[Any], *, is_bytes: bool) -> Any:
