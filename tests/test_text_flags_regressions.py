@@ -67,3 +67,40 @@ def test_native_text_pattern_without_utf_rejects_non_ascii_substitution():
     compiled = pcre.pcre_ext_c.compile(".", jit=False)
     with pytest.raises(pcre.PcreErrorUtfIsDisabled):
         compiled.substitute("é", replacement="x", count=0)
+
+
+@pytest.mark.parametrize("source", ["(?i)ABC", b"(?i)ABC"])
+def test_inline_option_text_is_literal_in_literal_mode(source):
+    compiled = pcre.compile(source, pcre.Flag.LITERAL)
+    assert not compiled.flags & pcre.Flag.CASELESS
+    assert compiled.fullmatch(source)
+    assert compiled.fullmatch(source.lower()) is None
+    caseless = pcre.compile(source, pcre.Flag.LITERAL | pcre.Flag.CASELESS)
+    assert caseless.flags & pcre.Flag.CASELESS
+    assert caseless.fullmatch(source.lower())
+
+
+@pytest.mark.parametrize(
+    ("source", "flags", "present", "absent", "subject"),
+    [
+        ("(?xx)[ ]A]", 0, pcre.Flag.EXTENDED | pcre.Flag.EXTENDED_MORE, 0, "A"),
+        ("(?x)[ ]A", pcre.Flag.EXTENDED_MORE, pcre.Flag.EXTENDED, pcre.Flag.EXTENDED_MORE, " A"),
+        ("(?-x)[ ]A", pcre.Flag.EXTENDED_MORE, 0, pcre.Flag.EXTENDED | pcre.Flag.EXTENDED_MORE, " A"),
+        (
+            "(?^)[ ]A",
+            pcre.Flag.CASELESS | pcre.Flag.EXTENDED | pcre.Flag.MULTILINE | pcre.Flag.UNGREEDY,
+            pcre.Flag.UNGREEDY,
+            pcre.Flag.CASELESS | pcre.Flag.EXTENDED | pcre.Flag.MULTILINE,
+            " A",
+        ),
+        ("(*UTF)(*CRLF)(?i)a", 0, pcre.Flag.CASELESS | pcre.Flag.UTF, 0, "A"),
+        ("(*UTF)(?-i)a", pcre.Flag.CASELESS, pcre.Flag.UTF, pcre.Flag.CASELESS, "a"),
+        ("(?aT)(?r)(?)(?i)a", 0, pcre.Flag.CASELESS, 0, "A"),
+        ("(?i:a)", 0, 0, pcre.Flag.CASELESS, "A"),
+    ],
+)
+def test_flags_follow_leading_compile_modes(source, flags, present, absent, subject):
+    compiled = pcre.compile(source, flags)
+    assert compiled.flags & present == present
+    assert not compiled.flags & absent
+    assert compiled.fullmatch(subject)

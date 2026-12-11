@@ -6051,12 +6051,57 @@ PyTypeObject PatternType = {
     .tp_doc = "Compiled PCRE2 pattern.",
 };
 
+/* Start-of-pattern directives may precede the leading inline option groups. */
+static Py_ssize_t
+skip_pattern_directives(const char *pattern, Py_ssize_t length)
+{
+    static const char *const directives[] = {
+        "UTF", "UTF8", "UCP", "NOTEMPTY", "NOTEMPTY_ATSTART",
+        "NO_AUTO_POSSESS", "NO_DOTSTAR_ANCHOR", "NO_JIT", "NO_START_OPT",
+        "CASELESS_RESTRICT", "TURKISH_CASING", "CR", "LF", "CRLF", "ANY",
+        "NUL", "ANYCRLF", "BSR_ANYCRLF", "BSR_UNICODE",
+    };
+    Py_ssize_t offset = 0;
+    while (length - offset >= 3 && pattern[offset] == '(' && pattern[offset + 1] == '*') {
+        const char *name = pattern + offset + 2;
+        const char *close = memchr(name, ')', (size_t)(length - offset - 2));
+        if (close == NULL) {
+            break;
+        }
+
+        size_t name_length = (size_t)(close - name);
+        int known = name_length >= sizeof("LIMIT_") - 1 &&
+                    memcmp(name, "LIMIT_", sizeof("LIMIT_") - 1) == 0;
+        for (size_t i = 0; !known && i < sizeof(directives) / sizeof(directives[0]); ++i) {
+            known = strlen(directives[i]) == name_length &&
+                    memcmp(directives[i], name, name_length) == 0;
+        }
+        if (!known) {
+            break;
+        }
+        offset = (Py_ssize_t)(close + 1 - pattern);
+    }
+    return offset;
+}
+
 static uint32_t
 apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t options)
 {
-    Py_ssize_t offset = 0;
-    while (length - offset >= 4 && pattern[offset] == '(' && pattern[offset + 1] == '?') {
+    if ((options & PCRE2_LITERAL) != 0) {
+        return options;
+    }
+
+    const uint32_t extended_mask = PCRE2_EXTENDED | PCRE2_EXTENDED_MORE;
+    Py_ssize_t offset = skip_pattern_directives(pattern, length);
+    while (length - offset >= 3 && pattern[offset] == '(' && pattern[offset + 1] == '?') {
         Py_ssize_t cursor = offset + 2;
+        uint32_t reset_mask = 0;
+        if (pattern[cursor] == '^') {
+            reset_mask = PCRE2_CASELESS | PCRE2_MULTILINE | PCRE2_NO_AUTO_CAPTURE |
+                         PCRE2_DOTALL | extended_mask;
+            ++cursor;
+        }
+
         int clearing = 0;
         uint32_t set_mask = 0;
         uint32_t clear_mask = 0;
@@ -6072,10 +6117,25 @@ apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t op
                 case 'i': bit = PCRE2_CASELESS; break;
                 case 'm': bit = PCRE2_MULTILINE; break;
                 case 's': bit = PCRE2_DOTALL; break;
-                case 'x': bit = PCRE2_EXTENDED; break;
                 case 'J': bit = PCRE2_DUPNAMES; break;
                 case 'U': bit = PCRE2_UNGREEDY; break;
                 case 'n': bit = PCRE2_NO_AUTO_CAPTURE; break;
+                case 'x':
+                    bit = PCRE2_EXTENDED;
+                    if (cursor < length && pattern[cursor] == 'x') {
+                        bit |= PCRE2_EXTENDED_MORE;
+                        ++cursor;
+                    }
+                    break;
+                /* The extra options have a separate PCRE2 mask. */
+                case 'a':
+                    if (cursor < length && pattern[cursor] != '\0' &&
+                        strchr("DPSTW", pattern[cursor]) != NULL) {
+                        ++cursor;
+                    }
+                    break;
+                case 'r':
+                    break;
                 default:
                     valid = 0;
                     break;
@@ -6092,7 +6152,11 @@ apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t op
         if (!valid || cursor >= length || pattern[cursor] != ')') {
             break;
         }
-        options = (options | set_mask) & ~clear_mask;
+        if ((set_mask & extended_mask) == PCRE2_EXTENDED ||
+            (clear_mask & PCRE2_EXTENDED) != 0) {
+            clear_mask |= PCRE2_EXTENDED_MORE;
+        }
+        options = ((options & ~reset_mask) | set_mask) & ~clear_mask;
         offset = cursor + 1;
     }
     return options;
