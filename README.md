@@ -519,6 +519,8 @@ on those conditions. See the [native C ABI reference](https://github.com/ModelCl
 
 ## Documentation 📚
 
+- Installation, usage, and integration guides are available in the [PyPcre wiki](https://github.com/ModelCloud/PyPcre/wiki).
+- Find module functions, compiled patterns, and match attributes in the [Python API reference](https://github.com/ModelCloud/PyPcre/wiki/Python-API).
 - [`lastindex` replay and JIT stack fallback](https://github.com/ModelCloud/PyPcre/blob/main/docs/lastindex-and-jit-stack.md) —
   how `Match.lastindex`/`lastgroup` are reconstructed, why the replay must use
   the original start offset and options, and how an exhausted JIT stack falls
