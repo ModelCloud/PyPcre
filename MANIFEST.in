@@ -1,3 +1,7 @@
 include pcre_ext/*.h
 include CHANGELOG.md
 include setup_utils.py
+include conftest.py
+include tests/__init__.py tests/conftest.py tests/pytest.ini
+include tests/transformers_regex_usages.jsonl
+include benchmarks/parallel_map_hotpath.py
