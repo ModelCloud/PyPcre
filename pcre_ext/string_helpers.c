@@ -201,6 +201,14 @@ static inline Py_ssize_t
 ascii_prefix_length_scalar(const char *data, Py_ssize_t max_len)
 {
     Py_ssize_t offset = 0;
+    while (max_len - offset >= (Py_ssize_t)sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, data + offset, sizeof(word));
+        if (word & UINT64_C(0x8080808080808080)) {
+            break;
+        }
+        offset += (Py_ssize_t)sizeof(word);
+    }
     while (offset < max_len) {
         if ((data[offset] & 0x80) != 0) {
             break;
@@ -419,6 +427,10 @@ ensure_valid_utf8_for_bytes_subject(PatternObject *pattern,
     }
 
     if ((pattern->compile_options & PCRE2_UTF) == 0) {
+        return 0;
+    }
+
+    if (ascii_prefix_length(data, length) == length) {
         return 0;
     }
 

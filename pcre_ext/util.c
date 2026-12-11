@@ -43,8 +43,9 @@ popcountll(uint64_t value)
 }
 #endif
 
-PyObject *
-buffer_bytes_from_object(PyObject *obj, const char **data_out, Py_ssize_t *length_out)
+static PyObject *
+prepare_buffer(PyObject *obj, const char **data_out, Py_ssize_t *length_out,
+               int borrow_immutable_view)
 {
     /*
      * Wrap any buffer-protocol object (e.g. mmap.mmap, bytearray) in a
@@ -79,6 +80,15 @@ buffer_bytes_from_object(PyObject *obj, const char **data_out, Py_ssize_t *lengt
         base = obj;
     }
 
+    /* Keep a separate export alive for an immutable bytes-backed view, so
+     * releasing the caller's view cannot invalidate the match's subject. */
+    if (borrow_immutable_view && PyMemoryView_Check(obj) && buffer->readonly &&
+        PyBytes_CheckExact(base)) {
+        *data_out = (const char *)buffer->buf;
+        *length_out = buffer->len;
+        return view;
+    }
+
     PyObject *snapshot = NULL;
     Py_BEGIN_CRITICAL_SECTION(base);
     snapshot = PyBytes_FromStringAndSize((const char *)buffer->buf, buffer->len);
@@ -91,6 +101,18 @@ buffer_bytes_from_object(PyObject *obj, const char **data_out, Py_ssize_t *lengt
     *data_out = PyBytes_AS_STRING(snapshot);
     *length_out = PyBytes_GET_SIZE(snapshot);
     return snapshot;
+}
+
+PyObject *
+buffer_bytes_from_object(PyObject *obj, const char **data_out, Py_ssize_t *length_out)
+{
+    return prepare_buffer(obj, data_out, length_out, 0);
+}
+
+PyObject *
+subject_buffer_from_object(PyObject *obj, const char **data_out, Py_ssize_t *length_out)
+{
+    return prepare_buffer(obj, data_out, length_out, 1);
 }
 
 PyObject *
