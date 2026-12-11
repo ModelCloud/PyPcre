@@ -108,6 +108,21 @@ def test_bounded_reference_expansion_retries_with_linear_memory_bound():
     assert pattern.sub(r"[\1]", subject, count=8) == expected
 
 
+@pytest.mark.parametrize("encode", [str, str.encode])
+@pytest.mark.parametrize("count", [2, 4, 8])
+def test_bounded_expansion_reserves_room_for_the_stopping_match(encode, count):
+    source = encode("[a-z]")
+    replacement = encode("X" * 40)
+    subject = encode("a" * (count + 1))
+    pattern = pcre.compile(source)
+    expected, replacements = re.subn(source, replacement, subject, count=count)
+
+    assert pattern.sub(replacement, subject, count=count) == expected
+    assert pattern.subn(replacement, subject, count=count) == (expected, replacements)
+    assert pcre.sub(source, replacement, subject, count=count) == expected
+    assert pcre.subn(source, replacement, subject, count=count) == (expected, replacements)
+
+
 def test_bounded_callout_is_cleared_before_context_reuse():
     pattern = pcre.compile(r"(x)")
     assert pattern.sub(r"[\1]", "x" * 12, count=2) == "[x][x]" + "x" * 10
