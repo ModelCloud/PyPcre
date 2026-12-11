@@ -17,6 +17,26 @@ _ALIAS_FLAG_NAMES = sorted(
 )
 
 
+def test_zero_flag_fast_path_requires_an_integer():
+    class ZeroLike:
+        def __eq__(self, other):
+            return other == 0
+
+    for flags in (0.0, ZeroLike()):
+        with pytest.raises(TypeError, match="flags must be"):
+            pcre.compile("a", flags)
+        with pytest.raises(TypeError, match="flags must be"):
+            pcre.search("a", "a", flags)
+
+
+def test_iterable_flags_are_parsed_without_an_equality_check():
+    class Flags(list):
+        def __eq__(self, other):
+            raise AssertionError("flags iterable should be parsed directly")
+
+    assert pcre.compile("y", Flags([pcre.I])).fullmatch("Y") is not None
+
+
 @pytest.mark.parametrize("flag_name", _CANONICAL_FLAG_NAMES)
 def test_compile_accepts_each_canonical_flag(
     flag_name: str, jit_backend_available: bool
