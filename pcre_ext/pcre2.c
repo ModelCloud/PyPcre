@@ -3113,7 +3113,8 @@ Pattern_create_finditer(PatternObject *pattern,
                         Py_ssize_t pos,
                         Py_ssize_t endpos,
                         uint32_t options,
-                        PyObject *public_pattern)
+                        PyObject *public_pattern,
+                        PyObject *original_subject)
 {
     options |= pattern->fallback_match_options;
     FindIterObject *iter = PyObject_GC_New(FindIterObject, &FindIterType);
@@ -3171,8 +3172,7 @@ Pattern_create_finditer(PatternObject *pattern,
     Py_INCREF(pattern);
     iter->pattern = pattern;
 
-    Py_INCREF(subject_obj);
-    iter->subject = subject_obj;
+    iter->subject = Py_NewRef(original_subject != NULL ? original_subject : subject_obj);
 
     if (PyBytes_Check(subject_obj)) {
         iter->subject_is_bytes = 1;
@@ -3550,7 +3550,26 @@ Pattern_finditer_method(PatternObject *self, PyObject *args, PyObject *kwargs)
         return NULL;
     }
 
-    return Pattern_create_finditer(self, subject, pos, endpos, options, owner);
+    return Pattern_create_finditer(self, subject, pos, endpos, options, owner, NULL);
+}
+
+/* Reuse the substitution's binary snapshot for captures, but expose the
+ * caller's original subject via Match.string. */
+static PyObject *
+Pattern_finditer_snapshot(PatternObject *self, PyObject *args)
+{
+    PyObject *snapshot = NULL;
+    PyObject *subject = NULL;
+    PyObject *owner = NULL;
+    if (!PyArg_UnpackTuple(args, "_finditer_snapshot", 3, 3, &snapshot, &subject, &owner)) {
+        return NULL;
+    }
+    if (!PyBytes_CheckExact(snapshot) || PyUnicode_Check(subject) ||
+        !PyObject_CheckBuffer(subject)) {
+        PyErr_SetString(PyExc_TypeError, "expected a bytes snapshot and a buffer subject");
+        return NULL;
+    }
+    return Pattern_create_finditer(self, snapshot, 0, -1, 0, owner, subject);
 }
 
 static PyObject *
@@ -6005,7 +6024,7 @@ Pattern_finditer_fast(PatternObject *self, PyObject *const *args, Py_ssize_t nar
     if (coerce_uint32_argument(args[3], "options", &options) < 0) {
         return NULL;
     }
-    return Pattern_create_finditer(self, args[0], pos, endpos, options, args[4]);
+    return Pattern_create_finditer(self, args[0], pos, endpos, options, args[4], NULL);
 }
 
 static PyObject *
@@ -6041,6 +6060,7 @@ static PyMethodDef Pattern_methods[] = {
     {"_search_fast", (PyCFunction)(void(*)(void))Pattern_search_fast, METH_FASTCALL, NULL},
     {"_fullmatch_fast", (PyCFunction)(void(*)(void))Pattern_fullmatch_fast, METH_FASTCALL, NULL},
     {"_finditer_fast", (PyCFunction)(void(*)(void))Pattern_finditer_fast, METH_FASTCALL, NULL},
+    {"_finditer_snapshot", (PyCFunction)Pattern_finditer_snapshot, METH_VARARGS, NULL},
     {"_split_fast", (PyCFunction)(void(*)(void))Pattern_split_fast, METH_FASTCALL, NULL},
     {NULL, NULL, 0, NULL},
 };

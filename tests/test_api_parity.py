@@ -6,6 +6,7 @@
 import inspect
 import re
 import sys
+from array import array
 from enum import IntFlag
 
 import pcre
@@ -706,6 +707,61 @@ def test_bytes_callback_accepts_buffer_replacement_and_snapshots_subject():
 
     assert pcre.subn(b"a", replacement, subject) == (b"_ b _", 2)
     assert subject == b"a X a"
+
+
+@pytest.mark.parametrize("kind", ["bytearray", "view", "readonly", "array"])
+@pytest.mark.parametrize("entry", ["module", "pattern"])
+@pytest.mark.parametrize("method", ["sub", "subn"])
+def test_binary_substitution_callbacks_preserve_subject_identity(kind, entry, method):
+    source = bytearray(b"a b a") if kind != "array" else array("B", b"a b a")
+    subject = source
+    if kind == "view":
+        subject = memoryview(source)
+    elif kind == "readonly":
+        subject = memoryview(source).toreadonly()
+    seen = []
+
+    def replacement(match):
+        assert isinstance(match, pcre.Match)
+        assert match.string is subject
+        assert match.expand(rb"\g<word>") == b"a"
+        seen.append(match)
+        source[2] = ord("x")
+        source[4] = ord("z")
+        return b"_"
+
+    expression = rb"(?P<word>a)"
+    if entry == "module":
+        result = getattr(pcre, method)(expression, replacement, subject)
+    else:
+        result = getattr(pcre.compile(expression), method)(replacement, subject)
+    assert result == ((b"_ b _", 2) if method == "subn" else b"_ b _")
+    assert [match.group() for match in seen] == [b"a", b"a"]
+    assert bytes(source) == b"a x z"
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+@pytest.mark.parametrize("method", ["split", "sub", "subn"])
+def test_binary_subject_reads_one_export(method):
+    class Subject:
+        def __init__(self):
+            self.requests = 0
+
+        def __buffer__(self, flags):
+            self.requests += 1
+            return memoryview(b"a-b" if self.requests == 1 else b"other")
+
+    subject = Subject()
+    if method == "split":
+        assert pcre.split(b"-", subject) == [b"a", b"b"]
+    elif method == "sub":
+        assert pcre.sub(b"-", b"_", subject) == b"a_b"
+    else:
+        def replace(match):
+            assert match.string is subject
+            return b"_"
+        assert pcre.subn(b"-", replace, subject) == (b"a_b", 1)
+    assert subject.requests == 1
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
