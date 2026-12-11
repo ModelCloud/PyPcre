@@ -2533,9 +2533,8 @@ finditer_index_to_byte(FindIterObject *self, Py_ssize_t target_index)
 }
 
 static void
-FindIter_dealloc(FindIterObject *self)
+finditer_release_match_state(FindIterObject *self)
 {
-    PyObject_GC_UnTrack(self);
     if (self->match_data != NULL) {
         match_data_cache_release(self->match_data);
         self->match_data = NULL;
@@ -2548,6 +2547,13 @@ FindIter_dealloc(FindIterObject *self)
         jit_stack_cache_release(self->jit_stack);
         self->jit_stack = NULL;
     }
+}
+
+static void
+FindIter_dealloc(FindIterObject *self)
+{
+    PyObject_GC_UnTrack(self);
+    finditer_release_match_state(self);
 #if PY_VERSION_HEX < 0x030D0000
     if (self->lock != NULL) {
         PyThread_free_lock(self->lock);
@@ -2577,18 +2583,15 @@ retry:
     }
 
     if (self->current_pos > self->logical_length) {
-        self->exhausted = 1;
-        return NULL;
+        goto exhausted;
     }
 
     if (self->has_endpos && self->current_pos > self->resolved_end) {
-        self->exhausted = 1;
-        return NULL;
+        goto exhausted;
     }
 
     if (self->current_byte > self->subject_length_bytes) {
-        self->exhausted = 1;
-        return NULL;
+        goto exhausted;
     }
 
     const char *buffer = self->utf8_data;
@@ -2776,8 +2779,7 @@ no_match:
         self->retry_nonempty = 0;
         if (self->current_pos >= self->logical_length ||
             (self->has_endpos && self->current_pos >= self->resolved_end)) {
-            self->exhausted = 1;
-            return NULL;
+            goto exhausted;
         }
 
         if (self->subject_is_bytes) {
@@ -2803,7 +2805,9 @@ no_match:
         goto retry;
     }
 
+exhausted:
     self->exhausted = 1;
+    finditer_release_match_state(self);
     return NULL;
 }
 
