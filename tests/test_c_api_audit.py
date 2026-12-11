@@ -444,24 +444,47 @@ def test_thread_pattern_cache_releases_references_at_thread_exit() -> None:
     assert sys.getrefcount(pattern) == baseline
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 14), reason="requires the 3.14 interpreter API"
-)
-def test_process_global_extension_is_rejected_in_subinterpreters() -> None:
+@pytest.mark.parametrize("import_main_first", [False, True])
+def test_process_global_extension_is_rejected_in_subinterpreters(
+    import_main_first: bool,
+) -> None:
     source = textwrap.dedent(
         """
-        import _interpreters as interpreters
-        import pcre_ext_c
+        import sys
 
-        interpreter = interpreters.create()
-        result = interpreters.exec(interpreter, "import pcre_ext_c")
-        if result is None or result.type.__name__ != "ImportError":
-            raise AssertionError("single-phase extension unexpectedly crossed interpreters")
+        if sys.argv[1] == "main":
+            import pcre_ext_c
+
+        if sys.version_info >= (3, 14):
+            import _interpreters as interpreters
+
+            child = interpreters.create()
+            try:
+                result = interpreters.exec(child, "import pcre_ext_c")
+                assert result is not None and result.type.__name__ == "ImportError"
+            finally:
+                interpreters.destroy(child)
+        else:
+            import _xxsubinterpreters as interpreters
+
+            child = interpreters.create()
+            try:
+                try:
+                    interpreters.run_string(child, "import pcre_ext_c")
+                except interpreters.RunFailedError as exc:
+                    assert "ImportError" in str(exc)
+                else:
+                    raise AssertionError("the subinterpreter unexpectedly imported pcre_ext_c")
+            finally:
+                interpreters.destroy(child)
+
+        import pcre_ext_c
+        assert pcre_ext_c.search("hello", "hello") is not None
         print("safely rejected")
         """
     )
     completed = subprocess.run(
-        [sys.executable, "-c", source],
+        [sys.executable, "-c", source, "main" if import_main_first else "sub"],
         capture_output=True,
         text=True,
         timeout=10,

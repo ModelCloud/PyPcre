@@ -7270,6 +7270,12 @@ static int
 module_exec(PyObject *module)
 {
     PyInterpreterState *current_interpreter = PyInterpreterState_Get();
+    /* CPython before 3.12 has no module slot for rejecting subinterpreters.
+     * Check the main interpreter before claiming process-wide state. */
+    if (current_interpreter != PyInterpreterState_Main()) {
+        PyErr_SetString(PyExc_ImportError, "pcre_ext_c requires the main interpreter");
+        return -1;
+    }
     PyInterpreterState *expected_interpreter = NULL;
     if (!atomic_compare_exchange_strong_explicit(
             &primary_interpreter,
