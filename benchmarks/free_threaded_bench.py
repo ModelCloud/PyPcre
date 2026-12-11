@@ -2,7 +2,7 @@
 Free-threaded head-to-head benchmark of PyPcre vs stdlib ``re`` and ``regex``.
 
 Run with:
-    python3 benchmarks/free_threaded_bench.py
+    PYTHON_GIL=0 python3.14t benchmarks/free_threaded_bench.py
 
 Each workload is split into 8 chunks and processed in parallel by a
 ``ThreadPoolExecutor`` (8 workers). Times are the best of several runs; lower is
@@ -104,6 +104,14 @@ def _bench(
 
 
 def main() -> int:
+    if getattr(sys, "_is_gil_enabled", lambda: True)():
+        print(
+            "The benchmark requires a free-threaded Python with the GIL disabled. "
+            "Run with PYTHON_GIL=0 python3.14t.",
+            file=sys.stderr,
+        )
+        return 2
+
     rows: list[dict[str, Any]] = [
         _bench(
             "Extract WARN/ERROR lines",

@@ -149,9 +149,11 @@ PyPcre and `regex`.
 | Lookbehind + negative lookahead | `5.575` | `8.377` | `8.147` | **1.5x** vs `re`, **1.5x** vs `regex` |
 | Unicode word/space scan | `3.618` | — | `6.197` | **1.7x** vs `regex` |
 
-#### `sub` / `subn` — high-volume replacement workloads
+#### `sub` — high-volume replacement workloads
 
-Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled. Values are medians of three outer runs; lower is better. The benchmark replaces 100,000 space-separated tokens.
+Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled.
+Each value is the median of three batches, using the fastest of seven runs in
+each batch. The benchmark replaces 100,000 space-separated tokens.
 
 A reproducible version lives in [`benchmarks/sub_bench.py`](benchmarks/sub_bench.py).
 
@@ -164,7 +166,9 @@ A reproducible version lives in [`benchmarks/sub_bench.py`](benchmarks/sub_bench
 
 #### `split` — high-volume delimiter workloads
 
-Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled. Values are medians of three outer runs; lower is better. The benchmark splits 100,000 space-separated tokens.
+Measured on Python 3.10.11 arm64 with compiled-pattern reuse and JIT enabled.
+Each value is the median of three batches, using the fastest of seven runs in
+each batch. The benchmark splits 100,000 space-separated tokens.
 
 A reproducible version lives in [`benchmarks/split_bench.py`](benchmarks/split_bench.py).
 
@@ -182,6 +186,8 @@ Measured on macOS arm64 with free-threaded CPython 3.14.10, PCRE2 10.46 JIT,
 and `regex` 2026.12.10. The [free-threaded harness](benchmarks/free_threaded_bench.py)
 splits each workload at line boundaries and runs it in an eight-worker
 executor. Values are the minimum of seven runs, including executor startup.
+The harness checks that the GIL is disabled after importing the benchmarked
+engines.
 
 | Workload | PyPcre (ms) | `re` (ms) | `regex` (ms) | PyPcre edge |
 | --- | ---: | ---: | ---: | --- |
