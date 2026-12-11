@@ -62,6 +62,7 @@ def _run_cache_script(
         capture_output=True,
         text=True,
         env=env,
+        timeout=60,
     )
     if completed.stderr:
         raise AssertionError(f"unexpected stderr output: {completed.stderr}")
@@ -126,7 +127,7 @@ def _benchmark_strategy(
         REPEATS = 5
 
         if cache_mod.cache_strategy() != STRATEGY:
-            raise SystemExit(f"strategy mismatch: {strategy!r} != {cache_mod.cache_strategy()!r}")
+            raise SystemExit(f"strategy mismatch: {{STRATEGY!r}} != {{cache_mod.cache_strategy()!r}}")
         cache_mod.clear_cache()
         cache_mod.cached_compile("expr", 0, wrapper, jit=False)
 
@@ -145,8 +146,22 @@ def _benchmark_strategy(
             best = float("inf")
             for _ in range(REPEATS):
                 errors = []
-                start_barrier = threading.Barrier(THREAD_COUNT + 1)
-                stop_barrier = threading.Barrier(THREAD_COUNT + 1)
+                started = finished = 0.0
+
+                def start_clock():
+                    nonlocal started
+                    started = time.perf_counter()
+
+                def stop_clock():
+                    nonlocal finished
+                    finished = time.perf_counter()
+
+                start_barrier = threading.Barrier(
+                    THREAD_COUNT + 1, action=start_clock, timeout=20
+                )
+                stop_barrier = threading.Barrier(
+                    THREAD_COUNT + 1, action=stop_clock, timeout=20
+                )
 
                 def worker() -> None:
                     try:
@@ -157,25 +172,23 @@ def _benchmark_strategy(
                         stop_barrier.wait()
                     except BaseException as exc:  # pragma: no cover - surfaced in main thread
                         errors.append(repr(exc))
-                        raise
+                        start_barrier.abort()
+                        stop_barrier.abort()
 
                 workers = [threading.Thread(target=worker, name=f"bench-worker-{{idx}}") for idx in range(THREAD_COUNT)]
                 for thread in workers:
                     thread.start()
 
-                start_barrier.wait()
-                start = time.perf_counter()
-                stop_barrier.wait()
-                elapsed = time.perf_counter() - start
+                try:
+                    start_barrier.wait()
+                    stop_barrier.wait()
+                except threading.BrokenBarrierError as exc:
+                    raise RuntimeError("cache benchmark worker failed", errors) from exc
+                finally:
+                    for thread in workers:
+                        thread.join()
 
-                for thread in workers:
-                    thread.join()
-
-                if errors:
-                    raise RuntimeError("worker thread failed", errors)
-
-                if elapsed < best:
-                    best = elapsed
+                best = min(best, finished - started)
 
             return best
 
@@ -711,3 +724,64 @@ def test_cache_strategy_benchmark(pytestconfig: pytest.Config) -> None:
             else f"Cache strategy benchmark (threads={thread_count})"
         )
         _emit_table(pytestconfig, title, headers, rows)
+
+
+def test_unused_thread_cache_inspection_and_clear_do_not_create_state():
+    result = _run_cache_script(
+        textwrap.dedent(
+            """
+            import json
+            import pcre_ext_c as raw
+
+            assert raw.get_cache_strategy() == "thread-local"
+            assert raw._debug_thread_cache_count() == 0
+            assert raw.get_match_data_cache_size() == 1
+            assert raw.get_jit_stack_cache_size() == 1
+            assert raw.get_match_data_cache_count() == 0
+            assert raw.get_jit_stack_cache_count() == 0
+            assert raw.get_jit_stack_limits() == (32768, 8388608)
+            raw.clear_match_data_cache()
+            raw.clear_jit_stack_cache()
+            print(json.dumps({"states": raw._debug_thread_cache_count()}))
+            """
+        ),
+        env_overrides={"PYPCRE_DEBUG": "1", "PYPCRE_CACHE_PATTERN_GLOBAL": "0"},
+    )
+    assert result["states"] == 0
+
+
+@pytest.mark.parametrize("global_cache", ["0", "1"])
+def test_jit_stack_release_respects_current_limits(global_cache):
+    result = _run_cache_script(
+        textwrap.dedent(
+            """
+            import json
+            import sys
+
+            import pcre
+            import pcre_ext_c as raw
+
+            try:
+                pattern = pcre.compile("(?P<letter>[a-z])", pcre.Flag.JIT)
+            except pcre.PcreErrorJitBadoption:
+                print(json.dumps({"jit": False}))
+                sys.exit(0)
+
+            raw.set_jit_stack_limits(32768, 65536)
+            matches = pattern.finditer("abc")
+            assert next(matches).group() == "a"
+
+            raw.set_jit_stack_limits(65536, 131072)
+            assert raw.get_jit_stack_cache_count() == 0
+            assert [match.group() for match in matches] == ["b", "c"]
+            after_old = raw.get_jit_stack_cache_count()
+            assert pattern.search("a")
+            after_new = raw.get_jit_stack_cache_count()
+            print(json.dumps({"jit": True, "after_old": after_old, "after_new": after_new}))
+            """
+        ),
+        env_overrides={"PYPCRE_CACHE_PATTERN_GLOBAL": global_cache},
+    )
+    if not result["jit"]:
+        pytest.skip("requires JIT")
+    assert result == {"jit": True, "after_old": 0, "after_new": 1}

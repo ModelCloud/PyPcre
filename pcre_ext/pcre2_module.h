@@ -137,8 +137,13 @@ void match_data_cache_release(pcre2_match_data *match_data);
 pcre2_match_context *match_context_cache_acquire(int use_offset_limit);
 void match_context_cache_release(pcre2_match_context *context, int had_offset_limit);
 void cache_set_context_cache_enabled(int enabled);
-pcre2_jit_stack *jit_stack_cache_acquire(void);
-void jit_stack_cache_release(pcre2_jit_stack *jit_stack);
+/* A checked-out stack can outlive its acquisition settings or thread. */
+typedef struct {
+    size_t start_size;
+    size_t max_size;
+} JitStackLimits;
+pcre2_jit_stack *jit_stack_cache_acquire(JitStackLimits *limits);
+void jit_stack_cache_release(pcre2_jit_stack *jit_stack, const JitStackLimits *limits);
 PyObject *module_get_match_data_cache_size(PyObject *module, PyObject *args);
 PyObject *module_set_match_data_cache_size(PyObject *module, PyObject *args);
 PyObject *module_clear_match_data_cache(PyObject *module, PyObject *args);
