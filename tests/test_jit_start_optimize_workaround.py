@@ -80,3 +80,19 @@ def test_workaround_does_not_leak_into_flags() -> None:
     explicit = pcre.compile(r"0?a[b ]{0,2}", flags=pcre.Flag.NO_START_OPTIMIZE)
     assert explicit.flags & pcre.Flag.NO_START_OPTIMIZE
     assert [m.span() for m in explicit.finditer(" ab ")] == [(1, 4)]
+
+
+def test_inline_no_jit_is_reflected_before_matching() -> None:
+    # Explicit JIT requires a JIT-capable host even with the inline directive.
+    try:
+        pcre.compile("a", pcre.Flag.JIT)
+    except pcre.PcreErrorJitBadoption:
+        return
+
+    for pattern in (
+        pcre.compile("(*NO_JIT)a", pcre.Flag.JIT),
+        pcre_ext_c.compile("(*NO_JIT)a", jit=True),
+    ):
+        assert pattern.jit is False
+        assert pattern.match("a").span() == (0, 1)
+        assert pattern.jit is False
