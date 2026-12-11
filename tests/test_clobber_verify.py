@@ -263,6 +263,10 @@ def _gen_group(ctx: _GenCtx, parent_bounded: bool) -> tuple[str, bool]:
         yes = _gen_atom(ctx)
         no = _gen_atom(ctx)
         return f"(?({cond}){yes}|{no})", False
+    allow_captures = ctx.allow_captures
+    if quantify and not parent_bounded and not ctx.allow_pcre_only and sys.version_info[:2] == (3, 10):
+        # re 3.10 can retain partial captures when a repeated group backtracks.
+        ctx.allow_captures = False
     capturing = ctx.allow_captures and r >= 0.42
     number = 0
     if capturing:
@@ -272,9 +276,12 @@ def _gen_group(ctx: _GenCtx, parent_bounded: bool) -> tuple[str, bool]:
     # Anything inside a quantified group must be bounded (see _gen_piece) —
     # and boundedness PROPAGATES: a group nested anywhere under a quantifier
     # must be fully bounded, or (?:.+X){2,4}-style blow-ups sneak through.
-    body, body_nullable = _gen_seq(
-        ctx, bounded_only=parent_bounded or quantify, max_pieces=3
-    )
+    try:
+        body, body_nullable = _gen_seq(
+            ctx, bounded_only=parent_bounded or quantify, max_pieces=3
+        )
+    finally:
+        ctx.allow_captures = allow_captures
     # Never quantify a group whose body can match empty (see _gen_piece), and
     # never quantify a group nested inside an already-quantified group: even
     # with bounded ranges, stacked group quantifiers multiply the re oracle's
