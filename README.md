@@ -544,9 +544,13 @@ in the compiled extension.
 Source and binary distributions include the pinned PCRE2 and SLJIT notices
 alongside PyPcre's license.
 
-The extension links against an existing `libpcre2-8` installation. Install the development headers for your platform before building,
+On Linux and macOS, source builds can link against an existing `libpcre2-8` installation. Install the development headers for your platform before building,
 for example `apt install libpcre2-dev` on Debian/Ubuntu, `dnf install pcre2-devel`
 on Fedora/RHEL derivatives, or `brew install pcre2` on macOS.
+
+Native Windows source installs use the pinned PCRE2 build by default. Install
+the Visual Studio C++ Build Tools and make Git available on `PATH`. A standalone
+source archive needs access to GitHub during the build to fetch PCRE2 and SLJIT.
 
 If the headers or library live in a non-standard location, you can export one
 or more of the following environment variables prior to invoking the build
@@ -574,10 +578,10 @@ use `--no-cache --no-binary-package PyPcre` and add
 `--reinstall-package PyPcre` if needed. The same cache flags apply when
 installing from a local source archive.
 
-A checkout with an uninitialized PCRE2 submodule can fetch the
-pinned dependency during extension compilation. On Windows, CMake defaults
-to the architecture of the Python extension target and honors an explicit
-`CMAKE_GENERATOR` or `CMAKE_GENERATOR_PLATFORM`.
+A pinned PCRE2 build needs Git. A checkout with an uninitialized PCRE2
+submodule fetches the pinned dependency during extension compilation. On
+Windows, CMake defaults to the architecture of the Python extension target
+and honors an explicit `CMAKE_GENERATOR` or `CMAKE_GENERATOR_PLATFORM`.
 
 When `pkg-config` is available, the build automatically picks up the
 required include and link flags via `pkg-config --cflags/--libs libpcre2-8`.

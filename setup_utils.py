@@ -582,8 +582,10 @@ def _prepare_pcre2_source() -> tuple[list[str], list[str], list[str]]:
         ]
         try:
             subprocess.run(clone_command, check=True)
-        except FileNotFoundError as exc:  # pragma: no cover - git missing on build host
-            raise RuntimeError("git is required to fetch PCRE2 sources when PYPCRE_BUILD_FROM_SOURCE=1") from exc
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "Git is required to fetch the pinned PCRE2 sources. Install Git and make it available on PATH."
+            ) from exc
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(
                 "Failed to clone PCRE2 source from official repository; see the output above for details"
