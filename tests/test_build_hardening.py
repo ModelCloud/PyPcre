@@ -160,3 +160,21 @@ def test_cache_strategy_layers_agree(variable):
 def test_allocator_override_ignored_in_isolated_modes(flag):
     assert _run_isolated(flag, {"PYPCRE_ALLOCATOR": "malloc"})["allocator"] == "pymem"
     assert _run_isolated("", {"PYPCRE_ALLOCATOR": "malloc"})["allocator"] == "malloc"
+
+
+def test_rebuild_discards_the_previous_cmake_configuration(tmp_path, monkeypatch):
+    source = tmp_path / "pcre2"
+    build = source / "build"
+    build.mkdir(parents=True)
+    cache = build / "CMakeCache.txt"
+    cache.write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n")
+    source_file = source / "CMakeLists.txt"
+    source_file.write_text("# Preserve the source checkout.")
+    monkeypatch.setattr(setup_utils, "_get_library_search_patterns", lambda: ())
+    monkeypatch.setattr(setup_utils.shutil, "which", lambda _: "/usr/bin/cmake")
+    monkeypatch.setattr(setup_utils.subprocess, "run", lambda *args, **kwargs: None)
+
+    setup_utils._clean_previous_build(source, build, [build])
+
+    assert not build.exists()
+    assert source_file.is_file()
