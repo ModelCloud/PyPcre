@@ -39,7 +39,7 @@ env:
 jobs:
   release-source:
     runs-on: ubuntu-latest
-    if: (github.event_name == 'release' || github.event.inputs.upload_pypi == 'true') && !cancelled()
+    if: (github.event_name == 'release' || github.event_name == 'workflow_dispatch') && !cancelled()
 
     steps:
       - uses: actions/checkout@v7
