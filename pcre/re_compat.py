@@ -181,15 +181,17 @@ def coerce_group_value(value: Any, *, is_bytes: bool, empty: Any) -> Any:
     return value
 
 
-def coerce_subject_slice(subject: Any, start: int, end: int, *, is_bytes: bool) -> Any:
+def coerce_subject_slice(
+    subject: Any, start: int, end: int | None, *, is_bytes: bool
+) -> Any:
+    if not is_bytes:
+        return str.__getitem__(subject, slice(start, end))
+    if isinstance(subject, bytes):
+        return bytes.__getitem__(subject, slice(start, end))
     slice_value = subject[start:end]
-    if is_bytes:
-        if isinstance(slice_value, memoryview):
-            return slice_value.tobytes()
-        if isinstance(slice_value, bytearray):
-            return bytes(slice_value)
-        return slice_value if isinstance(slice_value, bytes) else bytes(slice_value)
-    return slice_value
+    if isinstance(slice_value, memoryview):
+        return slice_value.tobytes()
+    return bytes(slice_value)
 
 
 def normalise_replacement(value: Any, *, is_bytes: bool) -> Any:

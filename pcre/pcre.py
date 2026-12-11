@@ -996,7 +996,7 @@ class Pattern:
             subject_is_bytes = is_bytes_like(subject)
             return [
                 coerce_subject_slice(
-                    subject, 0, len(subject), is_bytes=subject_is_bytes
+                    subject, 0, None, is_bytes=subject_is_bytes
                 )
             ]
 
@@ -1051,7 +1051,7 @@ class Pattern:
 
         parts.append(
             coerce_subject_slice(
-                subject, last_end, len(subject), is_bytes=subject_is_bytes
+                subject, last_end, None, is_bytes=subject_is_bytes
             )
         )
         return parts
@@ -1333,7 +1333,7 @@ class Pattern:
 
         parts.append(
             coerce_subject_slice(
-                subject, last_end, len(subject), is_bytes=subject_is_bytes
+                subject, last_end, None, is_bytes=subject_is_bytes
             )
         )
         result = join_parts(parts, is_bytes=subject_is_bytes)

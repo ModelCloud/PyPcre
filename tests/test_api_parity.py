@@ -543,6 +543,29 @@ def test_bytes_callback_accepts_buffer_replacement_and_snapshots_subject():
     assert subject == b"a X a"
 
 
+@pytest.mark.parametrize("subject_type", [str, bytes])
+def test_replacement_uses_the_base_subject_contents(subject_type):
+    encode = str if subject_type is str else str.encode
+
+    class Subject(subject_type):
+        def __getitem__(self, key):
+            return encode("override")
+
+        def __len__(self):
+            return 0
+
+    subject = Subject(encode("ba!"))
+    source = encode("(a)")
+
+    def replacement(match):
+        assert match.string is subject
+        return encode("X")
+
+    assert pcre.subn(source, replacement, subject) == re.subn(source, replacement, subject)
+    assert pcre.compile(source).sub(encode("X"), subject, count=9) == encode("bX!")
+    assert pcre.compile(source).split(subject, maxsplit=-1) == [encode("ba!")]
+
+
 @pytest.mark.parametrize("subject", ["aaaaa", b"aaaaa"])
 @pytest.mark.parametrize("count", [-1, 0, 1, 2, 3])
 def test_literal_subn_counts_nonoverlapping_matches(subject, count):
