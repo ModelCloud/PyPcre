@@ -6,6 +6,7 @@
 import ctypes
 
 import pcre_ext_c
+import pytest
 
 
 class _Api(ctypes.Structure):
@@ -52,11 +53,12 @@ def test_abi_capsule_is_present():
     assert pcre_ext_c._abi is not None
 
 
-def test_abi_compiles_and_matches():
+@pytest.mark.parametrize("source", [rb"\p{L}+", rb"(*NO_JIT)\p{L}+"])
+def test_abi_compiles_and_matches(source):
     api = _api()
     assert api.version == 1
     error = ctypes.create_string_buffer(256)
-    pattern = api.compile(b"\\p{L}+", len(b"\\p{L}+"), 0, error, 256)
+    pattern = api.compile(source, len(source), 0, error, 256)
     assert pattern, error.value
     try:
         subject = b"hello world"

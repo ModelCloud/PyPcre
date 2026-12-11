@@ -136,13 +136,17 @@ static pypcre_match_state *match_state_acquire(pypcre_pattern *pattern)
     }
     state->match_data = pcre2_match_data_create_from_pattern(pattern->code, NULL);
     state->match_context = pcre2_match_context_create(NULL);
-    state->jit_stack = pcre2_jit_stack_create(32 * 1024, 1024 * 1024, NULL);
-    if (state->match_data == NULL || state->match_context == NULL ||
-        state->jit_stack == NULL) {
+    if (state->match_data == NULL || state->match_context == NULL) {
         match_state_free(state);
         return NULL;
     }
-    pcre2_jit_stack_assign(state->match_context, NULL, state->jit_stack);
+    /* PCRE2 builds without JIT cannot allocate a JIT stack. */
+    if (pattern->jit) {
+        state->jit_stack = pcre2_jit_stack_create(32 * 1024, 1024 * 1024, NULL);
+        if (state->jit_stack != NULL) {
+            pcre2_jit_stack_assign(state->match_context, NULL, state->jit_stack);
+        }
+    }
     state->owner = pattern->id;
     match_state_thread_set(state);
     return state;
@@ -217,20 +221,20 @@ static int abi_next_match(pypcre_pattern *pattern, const uint8_t *subject,
     if (state == NULL) {
         return -1;
     }
-    if (pattern->jit) {
+    if (state->jit_stack != NULL) {
         result = pcre2_jit_match(pattern->code, subject, length, *offset,
                                  PCRE2_NOTEMPTY, state->match_data,
                                  state->match_context);
         if (result == PCRE2_ERROR_JIT_BADOPTION ||
             result == PCRE2_ERROR_JIT_STACKLIMIT) {
             result = pcre2_match(pattern->code, subject, length, *offset,
-                                 PCRE2_NOTEMPTY, state->match_data,
-                                 state->match_context);
+                                 PCRE2_NOTEMPTY | PCRE2_NO_JIT,
+                                 state->match_data, state->match_context);
         }
     } else {
         result = pcre2_match(pattern->code, subject, length, *offset,
-                             PCRE2_NOTEMPTY, state->match_data,
-                             state->match_context);
+                             PCRE2_NOTEMPTY | PCRE2_NO_JIT,
+                             state->match_data, state->match_context);
     }
     if (result == PCRE2_ERROR_NOMATCH) {
         return 0;
