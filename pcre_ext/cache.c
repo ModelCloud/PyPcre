@@ -22,6 +22,8 @@
 #define PYPCRE_DEFAULT_JIT_START_STACK_SIZE (32 * 1024)
 #define PYPCRE_DEFAULT_JIT_MAX_STACK_SIZE   (8 * 1024 * 1024)
 
+#define PYPCRE_DEFAULT_CACHE_CAPACITY 1u
+
 #define PYPCRE_MAX_CACHED_MATCH_BYTES (1u << 20)
 
 typedef struct {
@@ -136,10 +138,10 @@ static ATOMIC_VAR(int) cache_tss_ready = ATOMIC_VAR_INIT(0);
 static ATOMIC_VAR(int) context_cache_enabled = ATOMIC_VAR_INIT(1);
 
 static ATOMIC_VAR(pcre2_match_data *) global_match_cached = ATOMIC_VAR_INIT(NULL);
-static ATOMIC_VAR(uint32_t) global_match_capacity = ATOMIC_VAR_INIT(1);
+static ATOMIC_VAR(uint32_t) global_match_capacity = ATOMIC_VAR_INIT(PYPCRE_DEFAULT_CACHE_CAPACITY);
 
 static ATOMIC_VAR(pcre2_jit_stack *) global_jit_cached = ATOMIC_VAR_INIT(NULL);
-static ATOMIC_VAR(uint32_t) global_jit_capacity = ATOMIC_VAR_INIT(1);
+static ATOMIC_VAR(uint32_t) global_jit_capacity = ATOMIC_VAR_INIT(PYPCRE_DEFAULT_CACHE_CAPACITY);
 static ATOMIC_VAR(size_t) global_jit_start_size = ATOMIC_VAR_INIT(PYPCRE_DEFAULT_JIT_START_STACK_SIZE);
 static ATOMIC_VAR(size_t) global_jit_max_size = ATOMIC_VAR_INIT(PYPCRE_DEFAULT_JIT_MAX_STACK_SIZE);
 static PyThread_type_lock global_cache_lock = NULL;
@@ -228,8 +230,8 @@ thread_cache_state_get_or_create(void)
         return NULL;
     }
 
-    state->match_capacity = 1;
-    state->jit_capacity = 1;
+    state->match_capacity = PYPCRE_DEFAULT_CACHE_CAPACITY;
+    state->jit_capacity = PYPCRE_DEFAULT_CACHE_CAPACITY;
     state->jit_start_size = PYPCRE_DEFAULT_JIT_START_STACK_SIZE;
     state->jit_max_size = PYPCRE_DEFAULT_JIT_MAX_STACK_SIZE;
 
@@ -537,31 +539,35 @@ global_match_data_cache_release(pcre2_match_data *match_data)
 }
 
 static pcre2_jit_stack *
-thread_jit_stack_cache_acquire(void)
+thread_jit_stack_cache_acquire(JitStackLimits *limits)
 {
     ThreadCacheState *state = thread_cache_state_get_or_create();
     if (state == NULL) {
         return NULL;
     }
 
+    limits->start_size = state->jit_start_size;
+    limits->max_size = state->jit_max_size;
     if (state->jit_capacity != 0 && state->jit_cached != NULL) {
         pcre2_jit_stack *cached = state->jit_cached;
         state->jit_cached = NULL;
         return cached;
     }
 
-    return pcre2_jit_stack_create(state->jit_start_size, state->jit_max_size, NULL);
+    return pcre2_jit_stack_create(limits->start_size, limits->max_size, NULL);
 }
 
 static void
-thread_jit_stack_cache_release(pcre2_jit_stack *jit_stack)
+thread_jit_stack_cache_release(pcre2_jit_stack *jit_stack, const JitStackLimits *limits)
 {
     if (jit_stack == NULL) {
         return;
     }
 
     ThreadCacheState *state = thread_cache_state_get();
-    if (state == NULL || state->jit_capacity == 0 || state->jit_cached != NULL) {
+    if (state == NULL || state->jit_capacity == 0 || state->jit_cached != NULL ||
+        state->jit_start_size != limits->start_size ||
+        state->jit_max_size != limits->max_size) {
         pcre2_jit_stack_free(jit_stack);
         return;
     }
@@ -570,9 +576,11 @@ thread_jit_stack_cache_release(pcre2_jit_stack *jit_stack)
 }
 
 static pcre2_jit_stack *
-global_jit_stack_cache_acquire(void)
+global_jit_stack_cache_acquire(JitStackLimits *limits)
 {
     global_cache_lock_acquire();
+    limits->start_size = atomic_load_explicit(&global_jit_start_size, memory_order_acquire);
+    limits->max_size = atomic_load_explicit(&global_jit_max_size, memory_order_acquire);
     if (atomic_load_explicit(&global_jit_capacity, memory_order_acquire) != 0) {
         pcre2_jit_stack *cached = atomic_exchange_explicit(&global_jit_cached, NULL, memory_order_acq_rel);
         if (cached != NULL) {
@@ -581,14 +589,12 @@ global_jit_stack_cache_acquire(void)
         }
     }
 
-    size_t start = atomic_load_explicit(&global_jit_start_size, memory_order_acquire);
-    size_t max = atomic_load_explicit(&global_jit_max_size, memory_order_acquire);
     global_cache_lock_release();
-    return pcre2_jit_stack_create(start, max, NULL);
+    return pcre2_jit_stack_create(limits->start_size, limits->max_size, NULL);
 }
 
 static void
-global_jit_stack_cache_release(pcre2_jit_stack *jit_stack)
+global_jit_stack_cache_release(pcre2_jit_stack *jit_stack, const JitStackLimits *limits)
 {
     if (jit_stack == NULL) {
         return;
@@ -596,7 +602,9 @@ global_jit_stack_cache_release(pcre2_jit_stack *jit_stack)
 
     global_cache_lock_acquire();
     if (atomic_load_explicit(&global_jit_capacity, memory_order_acquire) != 0 &&
-        atomic_load_explicit(&global_jit_cached, memory_order_acquire) == NULL) {
+        atomic_load_explicit(&global_jit_cached, memory_order_acquire) == NULL &&
+        atomic_load_explicit(&global_jit_start_size, memory_order_acquire) == limits->start_size &&
+        atomic_load_explicit(&global_jit_max_size, memory_order_acquire) == limits->max_size) {
         atomic_store_explicit(&global_jit_cached, jit_stack, memory_order_release);
         global_cache_lock_release();
         return;
@@ -812,18 +820,18 @@ module_debug_thread_cache_count(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED
 }
 
 pcre2_jit_stack *
-jit_stack_cache_acquire(void)
+jit_stack_cache_acquire(JitStackLimits *limits)
 {
     mark_cache_strategy_locked();
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        return thread_jit_stack_cache_acquire();
+        return thread_jit_stack_cache_acquire(limits);
     }
-    return global_jit_stack_cache_acquire();
+    return global_jit_stack_cache_acquire(limits);
 }
 
 void
-jit_stack_cache_release(pcre2_jit_stack *jit_stack)
+jit_stack_cache_release(pcre2_jit_stack *jit_stack, const JitStackLimits *limits)
 {
     if (jit_stack == NULL) {
         return;
@@ -831,9 +839,9 @@ jit_stack_cache_release(pcre2_jit_stack *jit_stack)
 
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        thread_jit_stack_cache_release(jit_stack);
+        thread_jit_stack_cache_release(jit_stack, limits);
     } else {
-        global_jit_stack_cache_release(jit_stack);
+        global_jit_stack_cache_release(jit_stack, limits);
     }
 }
 
@@ -842,11 +850,10 @@ module_get_match_data_cache_size(PyObject *Py_UNUSED(module), PyObject *Py_UNUSE
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
-        }
-        return PyLong_FromUnsignedLong((unsigned long)state->match_capacity);
+        ThreadCacheState *state = thread_cache_state_get();
+        return PyLong_FromUnsignedLong(
+            state == NULL ? PYPCRE_DEFAULT_CACHE_CAPACITY : state->match_capacity
+        );
     }
 
     global_cache_lock_acquire();
@@ -900,11 +907,10 @@ module_clear_match_data_cache(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(a
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
+        ThreadCacheState *state = thread_cache_state_get();
+        if (state != NULL) {
+            thread_match_cache_clear(state);
         }
-        thread_match_cache_clear(state);
         Py_RETURN_NONE;
     }
 
@@ -917,11 +923,8 @@ module_get_match_data_cache_count(PyObject *Py_UNUSED(module), PyObject *Py_UNUS
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
-        }
-        unsigned long count = state->match_cached != NULL ? 1ul : 0ul;
+        ThreadCacheState *state = thread_cache_state_get();
+        unsigned long count = state != NULL && state->match_cached != NULL ? 1ul : 0ul;
         return PyLong_FromUnsignedLong(count);
     }
 
@@ -936,11 +939,10 @@ module_get_jit_stack_cache_size(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
-        }
-        return PyLong_FromUnsignedLong((unsigned long)state->jit_capacity);
+        ThreadCacheState *state = thread_cache_state_get();
+        return PyLong_FromUnsignedLong(
+            state == NULL ? PYPCRE_DEFAULT_CACHE_CAPACITY : state->jit_capacity
+        );
     }
 
     global_cache_lock_acquire();
@@ -994,11 +996,10 @@ module_clear_jit_stack_cache(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ar
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
+        ThreadCacheState *state = thread_cache_state_get();
+        if (state != NULL) {
+            thread_jit_cache_clear(state);
         }
-        thread_jit_cache_clear(state);
         Py_RETURN_NONE;
     }
 
@@ -1011,11 +1012,8 @@ module_get_jit_stack_cache_count(PyObject *Py_UNUSED(module), PyObject *Py_UNUSE
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
-        }
-        unsigned long count = state->jit_cached != NULL ? 1ul : 0ul;
+        ThreadCacheState *state = thread_cache_state_get();
+        unsigned long count = state != NULL && state->jit_cached != NULL ? 1ul : 0ul;
         return PyLong_FromUnsignedLong(count);
     }
 
@@ -1030,15 +1028,10 @@ module_get_jit_stack_limits(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(arg
 {
     CacheStrategy strategy = cache_strategy_get();
     if (strategy == CACHE_STRATEGY_THREAD_LOCAL) {
-        ThreadCacheState *state = thread_cache_state_get_or_create();
-        if (state == NULL) {
-            return NULL;
-        }
-        return Py_BuildValue(
-            "KK",
-            (unsigned long long)state->jit_start_size,
-            (unsigned long long)state->jit_max_size
-        );
+        ThreadCacheState *state = thread_cache_state_get();
+        size_t start = state == NULL ? PYPCRE_DEFAULT_JIT_START_STACK_SIZE : state->jit_start_size;
+        size_t max = state == NULL ? PYPCRE_DEFAULT_JIT_MAX_STACK_SIZE : state->jit_max_size;
+        return Py_BuildValue("KK", (unsigned long long)start, (unsigned long long)max);
     }
 
     global_cache_lock_acquire();
