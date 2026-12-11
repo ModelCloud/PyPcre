@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import operator
 import os
 from enum import Enum
 from threading import RLock, local
@@ -294,16 +295,19 @@ def set_cache_limit(limit: int | None) -> None:
         new_limit: int | None = None
     else:
         try:
-            new_limit = int(limit)
-        except TypeError as exc:  # pragma: no cover - defensive
+            new_limit = operator.index(limit)
+        except TypeError as exc:
             raise TypeError("cache limit must be an int or None") from exc
         if new_limit < 0:
             raise ValueError("cache limit must be >= 0 or None")
 
+    effective_limit = _bounded_cache_limit(new_limit)
     if _CACHE_STRATEGY is _CacheStrategy.THREAD_LOCAL:
+        previous_limit = _bounded_cache_limit(_THREAD_LOCAL.cache_limit)
         _THREAD_LOCAL.cache_limit = new_limit
+        if effective_limit == previous_limit:
+            return
         cache = _THREAD_LOCAL.pattern_cache
-        effective_limit = _bounded_cache_limit(new_limit)
         if effective_limit == 0:
             cache.clear()
             _pcre2.clear_pattern_cache()
@@ -312,9 +316,11 @@ def set_cache_limit(limit: int | None) -> None:
                 cache.pop(next(iter(cache)))
     else:
         with _GLOBAL_STATE.lock:
+            previous_limit = _bounded_cache_limit(_GLOBAL_STATE.cache_limit)
             _GLOBAL_STATE.cache_limit = new_limit
+            if effective_limit == previous_limit:
+                return
             cache = _GLOBAL_STATE.pattern_cache
-            effective_limit = _bounded_cache_limit(new_limit)
             if effective_limit == 0:
                 cache.clear()
             else:

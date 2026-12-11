@@ -171,7 +171,7 @@ def test_global_cache_shares_only_immutable_code_between_thread_policies() -> No
 @pytest.mark.skipif(
     "fork" not in multiprocessing.get_all_start_methods(), reason="requires fork"
 )
-def test_fork_child_can_compile_and_clear_while_a_parent_thread_owns_cache_locks():
+def test_fork_child_can_configure_compile_and_clear_while_parent_owns_cache_locks():
     result = _run_global_cache_script(
         textwrap.dedent(
             """
@@ -180,7 +180,7 @@ def test_fork_child_can_compile_and_clear_while_a_parent_thread_owns_cache_locks
             import threading
 
             import pcre
-            from pcre import cache
+            from pcre import cache, pcre as core
 
             pcre.configure(jit=False)
             pcre.set_cache_limit(4)
@@ -188,11 +188,18 @@ def test_fork_child_can_compile_and_clear_while_a_parent_thread_owns_cache_locks
             release = threading.Event()
 
             def hold_cache_locks():
-                with cache._GLOBAL_STATE.lock, cache._CACHE_EPOCH_LOCK, cache._CACHE_CONTROL_LOCK:
+                with (
+                    cache._GLOBAL_STATE.lock,
+                    cache._CACHE_EPOCH_LOCK,
+                    cache._CACHE_CONTROL_LOCK,
+                    core._DEFAULT_CONFIG_LOCK,
+                    core._MODULE_CACHE_EPOCH_LOCK,
+                ):
                     locked.set()
                     assert release.wait(5)
 
             def child_task():
+                assert pcre.configure() is False
                 assert pcre.compile("forked-cache").fullmatch("forked-cache")
                 pcre.clear_cache()
                 assert pcre.get_cache_limit() == 4
@@ -269,3 +276,30 @@ def test_global_clear_finishes_native_cache_before_publishing_generation():
         "epoch_published_after_native_clear": True,
         "uses_fresh_native_code": True,
     }
+
+
+def test_equal_effective_global_limits_keep_worker_cache_warm():
+    result = _run_global_cache_script(
+        textwrap.dedent(
+            """
+            import json
+            from concurrent.futures import ThreadPoolExecutor
+
+            import pcre
+
+            def compile_pattern():
+                return pcre.compile("unchanged-global-limit", pcre.Flag.NO_JIT)
+
+            pcre.set_cache_limit(None)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first = pool.submit(compile_pattern).result(timeout=5)
+                pcre.set_cache_limit(None)
+                assert pool.submit(compile_pattern).result(timeout=5) is first
+                pcre.set_cache_limit(256)
+                assert pcre.get_cache_limit() == 256
+                same = pool.submit(compile_pattern).result(timeout=5) is first
+            print(json.dumps({"same_wrapper": same}))
+            """
+        )
+    )
+    assert result == {"same_wrapper": True}

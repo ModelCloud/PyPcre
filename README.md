@@ -432,8 +432,10 @@ the conversion without repeating the flag.
   `Flag.JIT` and the resulting pattern reports `.jit == False`.
 - 🧹 `pcre.set_cache_limit()`, `pcre.get_cache_limit()`, and `pcre.clear_cache()`
   control every high-level compile/template helper cache in the active context.
-  A zero limit disables them, and `None` uses a 256-entry hard safety ceiling
-  rather than permitting unbounded growth. High-level cache entries never cross
+  The limit accepts nonnegative integers and objects implementing `__index__`.
+  Zero disables these caches, and `None` uses the 256-entry hard ceiling.
+  Reapplying the same effective limit preserves warmed caches.
+  High-level cache entries never cross
   thread scope in the default thread-local strategy; a clear invalidates live
   workers' high-level helper caches on their next cache-backed call. Backend
   scratch buffers remain thread-scoped and are released when that thread exits.
