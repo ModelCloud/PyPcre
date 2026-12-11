@@ -194,7 +194,7 @@ executor. Values are the minimum of seven runs, including executor startup.
 pip install PyPcre
 ```
 
-Linux x86_64 release wheels include a pinned PCRE2 library. Source builds use the system `libpcre2-8` by default when available. See [Building](#building) for manual build details.
+Linux x86_64 and macOS release wheels include a pinned PCRE2 library. Source builds use the system `libpcre2-8` by default when available. See [Building](#building) for manual build details.
 
 ## Platform Support (Validated) ✅
 
@@ -411,7 +411,8 @@ Separate iterators can run concurrently.
 
 Release builds disable host-native compiler flags. Linux x86_64 release wheels
 target manylinux glibc 2.28 and include the pinned PCRE2 library. macOS wheels
-advertise the architecture slices present in the compiled extension.
+also include the pinned library and advertise the architecture slices present
+in the compiled extension.
 
 The extension links against an existing `libpcre2-8` installation. Install the development headers for your platform before building,
 for example `apt install libpcre2-dev` on Debian/Ubuntu, `dnf install pcre2-devel`
