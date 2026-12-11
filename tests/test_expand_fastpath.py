@@ -141,6 +141,23 @@ def test_duplicate_named_expand_selects_the_participating_capture(subject: str) 
     assert match.expand(r"[\g<word>]") == f"[{subject}]"
 
 
+@pytest.mark.parametrize("encode", [str, str.encode])
+def test_named_replacements_across_large_capture_table(encode):
+    fields = "".join(f"(?P<g{i:04d}>q)?" for i in range(1, 384))
+    source = encode(f"(?P<g0000>a)?{fields}(?P<g0384>z)")
+    subject = encode("az")
+    pattern = pcre.compile(source)
+    reference = re.compile(source)
+    wrapped_match = pattern.fullmatch(subject)
+    raw_match = pattern._pattern.fullmatch(subject)
+    for text in (r"[\g<g0384>]", r"\g<g0384>|\g<g0000>|\g<g0192>", r"\g<g0384>\n"):
+        template = encode(text)
+        expected = reference.fullmatch(subject).expand(template)
+        assert wrapped_match.expand(template) == expected
+        assert raw_match.expand(template) == expected
+        assert pattern.sub(template, subject, count=1) == expected
+
+
 @pytest.mark.parametrize(
     ("pattern", "subject"),
     [
