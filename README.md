@@ -23,7 +23,7 @@ Fast, free-threaded Python bindings for `PCRE2` with a stable `stdlib.re`-compat
 
 
 
-## Latest News 🚀
+## Latest News
 * 12/11/2026 **[0.8.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.8.0)**: The C ABI now falls back to interpreted matching when JIT is unavailable, caches host JIT capability and logs one fallback warning, and adds a streaming match callback for native consumers. 🧬⚡
 * 12/10/2026 **[0.7.0](https://github.com/ModelCloud/PyPcre/releases/tag/v0.7.0)**: Added a stable C ABI for native consumers and fixed `finditer` byte/index caching on equal offsets. 🧬🔧
 * Older releases are in [CHANGELOG.md](CHANGELOG.md).
@@ -108,9 +108,15 @@ topology rather than claiming hard CPU affinity.
 | Repeated default `compile("(x)")` | **0.49 μs** | **0.38 μs** |
 | Repeated integer-flagged `compile("x", CASELESS)` | **1.16 μs** | **0.81 μs** |
 
-The parallel figures are serial-to-parallel speedups and preserve input order
-and exception behavior. They were measured with the same scheduler policy for
-both interpreters on the Apple host.
+The parallel figures are serial-to-parallel speedups. The harness checks
+match values and input order before timing. Both interpreters used the same
+scheduler policy on the Apple host. With PyPcre installed, run the
+[parallel harness](benchmarks/parallel_map_hotpath.py) from the checkout:
+
+```bash
+PYPCRE_PARALLEL_SUBJECTS=16 python benchmarks/parallel_map_hotpath.py --method search
+PYPCRE_PARALLEL_SUBJECTS=48 python benchmarks/parallel_map_hotpath.py --method findall
+```
 
 #### `findall` — large multiline and lookaround workloads
 
@@ -255,7 +261,8 @@ numbers = pattern.findall(b"line 1\nline 22")
 ### Native C ABI 🧬
 
 Native consumers that need PCRE2-speed matching without the Python object
-layer can use the stable `pypcre._abi` capsule. It exposes compile, free,
+layer can load the `_abi` attribute of the `pcre_ext_c` extension module.
+The capsule's internal name is `pypcre._abi`. It exposes compile, free,
 next-match, and capture-count operations that are safe to call with the GIL
 released; patterns are immutable and match state is per thread. The ABI uses
 the PCRE2 interpreter when JIT support or a JIT stack is unavailable. PyPcre
@@ -264,15 +271,33 @@ Python API and the C ABI, and logs one warning to stderr if the host check
 fails.
 
 ```c
+#include <Python.h>
 #include "pcre/include/pypcre_abi.h"
 
-PyObject *capsule = PyObject_GetAttrString(pcre_ext_c, "_abi");
-const PyPcreApi *api =
-    (const PyPcreApi *)PyCapsule_GetPointer(capsule, PYPCRE_ABI_CAPSULE);
+static const PyPcreApi *
+load_pypcre_api(void)
+{
+    PyObject *module = PyImport_ImportModule("pcre_ext_c");
+    if (module == NULL)
+        return NULL;
+    PyObject *capsule = PyObject_GetAttrString(module, "_abi");
+    Py_DECREF(module);
+    if (capsule == NULL)
+        return NULL;
+    const PyPcreApi *api = PyCapsule_GetPointer(capsule, PYPCRE_ABI_CAPSULE);
+    Py_DECREF(capsule);
+    if (api != NULL && api->version != PYPCRE_ABI_VERSION) {
+        PyErr_Format(PyExc_ImportError, "expected PyPcre ABI %d, got %d",
+                     PYPCRE_ABI_VERSION, api->version);
+        return NULL;
+    }
+    return api;
+}
 ```
 
-The header ships in the `pcre` package under `include/pypcre_abi.h`. Bump
-`PYPCRE_ABI_VERSION` when the function table changes.
+Call `load_pypcre_api()` with an attached Python thread state and propagate its
+Python exception if it returns `NULL`. Pass the package's parent directory on
+the compiler include path to use the header as shown.
 
 ### Common examples 🧪
 
@@ -412,7 +437,7 @@ Separate iterators can run concurrently.
   the original start offset and options, and how an exhausted JIT stack falls
   back to the interpreter instead of raising.
 
-## Building 🏗️
+## Building
 
 Release builds disable host-native compiler flags. Linux x86_64 release wheels
 target manylinux glibc 2.28 and include the pinned PCRE2 library. macOS wheels

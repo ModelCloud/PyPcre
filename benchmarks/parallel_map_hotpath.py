@@ -1,14 +1,14 @@
 """Measure the batched :func:`pcre.parallel_map` workload.
 
-Run from the repository root with either interpreter::
+Install PyPcre into the interpreter and run from the repository root::
 
-    PYTHONPATH=. python3 benchmarks/parallel_map_hotpath.py
-    PYTHONPATH=. python3.14t benchmarks/parallel_map_hotpath.py
+    python3 benchmarks/parallel_map_hotpath.py
+    PYPCRE_PARALLEL_SUBJECTS=48 python3.14t benchmarks/parallel_map_hotpath.py --method findall
 
 On macOS, use the same scheduler policy for both A/B runs and use the twelve
 performance-tier logical workers exposed by this host, for example::
 
-    taskpolicy -t 1 -l 1 env PYTHONPATH=. PYPCRE_PARALLEL_WORKERS=12 python3 benchmarks/parallel_map_hotpath.py
+    taskpolicy -t 1 -l 1 env PYPCRE_PARALLEL_WORKERS=12 python3 benchmarks/parallel_map_hotpath.py
 
 macOS exposes the performance/efficiency cluster counts but not a portable
 per-process CPU mask; the benchmark prints both counts so a run cannot be
@@ -25,13 +25,14 @@ import os
 import subprocess
 import sys
 import time
+from argparse import ArgumentParser
 from collections.abc import Callable
 
 import pcre
 
 
 SUBJECT_COUNT = int(os.getenv("PYPCRE_PARALLEL_SUBJECTS", "16"))
-SUBJECT_SIZE = int(os.getenv("PYPCRE_PARALLEL_SIZE", "1000000"))
+SUBJECT_SIZE = int(os.getenv("PYPCRE_PARALLEL_SIZE", str(1024 * 1024)))
 RUNS = int(os.getenv("PYPCRE_PARALLEL_RUNS", "5"))
 WORKERS = int(os.getenv("PYPCRE_PARALLEL_WORKERS", "12"))
 
@@ -62,24 +63,35 @@ def _best_ms(fn: Callable[[], object]) -> float:
 
 
 def main() -> int:
+    parser = ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--method", choices=("search", "findall"), default="search")
+    method = parser.parse_args().method
+
     pattern = pcre.compile(r"\d+", pcre.Flag.THREADS)
-    subjects = ["x" * SUBJECT_SIZE + "123"] * SUBJECT_COUNT
-    serial = lambda: [pattern.search(subject) for subject in subjects]
+    width = len(str(SUBJECT_COUNT))
+    markers = [f"{index:0{width}d}" for index in range(SUBJECT_COUNT)]
+    subjects = ["x" * (SUBJECT_SIZE - width) + marker for marker in markers]
+    run_one = getattr(pattern, method)
+    serial = lambda: [run_one(subject) for subject in subjects]
     parallel = lambda: pattern.parallel_map(
-        subjects, method="search", max_workers=WORKERS
+        subjects, method=method, max_workers=WORKERS
     )
 
-    serial_result = serial()
-    parallel_result = parallel()
-    if [bool(item) for item in serial_result] != [
-        bool(item) for item in parallel_result
-    ]:
-        raise AssertionError("parallel_map changed result order or match presence")
+    for run in (serial, parallel):
+        result = run()
+        if method == "search":
+            values = [match.group() if match is not None else None for match in result]
+            expected = markers
+        else:
+            values = result
+            expected = [[marker] for marker in markers]
+        if values != expected:
+            raise AssertionError(f"{method} returned unexpected matches or result order")
 
     serial_ms = _best_ms(serial)
     parallel_ms = _best_ms(parallel)
     print(
-        f"{_topology()} subjects={SUBJECT_COUNT} size={SUBJECT_SIZE} "
+        f"{_topology()} method={method} subjects={SUBJECT_COUNT} size={SUBJECT_SIZE} "
         f"workers={WORKERS} runs={RUNS} "
         f"serial={serial_ms:.3f}ms parallel={parallel_ms:.3f}ms "
         f"speedup={serial_ms / parallel_ms:.2f}x"

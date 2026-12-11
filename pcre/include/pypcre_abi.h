@@ -7,10 +7,14 @@
  * Stable C ABI for consumers that need PCRE2-speed matching without the
  * Python object layer (for example Tokenicer's GIL-free BPE engine).
  *
- * Obtain the API table from the ``pypcre._abi`` PyCapsule:
+ * With an attached Python thread state, import "pcre_ext_c" and get its
+ * "_abi" attribute. Pass this capsule and PYPCRE_ABI_CAPSULE to
+ * PyCapsule_GetPointer. Release both Python references when finished with
+ * them. The table has static storage. Check api->version before reading
+ * entries for the required ABI version.
  *
- *     PyObject *capsule = PyObject_GetAttrString(pcre_ext_c, "_abi");
- *     const PyPcreApi *api = PyCapsule_GetPointer(capsule, PYPCRE_ABI_CAPSULE);
+ * PYPCRE_ABI_CAPSULE is the internal capsule name. PyCapsule_Import would
+ * interpret it as a module path and try to import "pypcre".
  *
  * Every function is safe to call without the GIL.  Patterns are immutable and
  * may be shared by any number of threads; match state is per thread.
