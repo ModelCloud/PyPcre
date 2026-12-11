@@ -4585,8 +4585,10 @@ Pattern_substitute(PatternObject *self,
     }
 
     uint32_t sub_options = PCRE2_SUBSTITUTE_EXTENDED
-                         | PCRE2_SUBSTITUTE_UNSET_EMPTY
-                         | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
+                         | PCRE2_SUBSTITUTE_UNSET_EMPTY;
+    if (count <= 1) {
+        sub_options |= PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
+    }
     if (count != 1) {
         sub_options |= PCRE2_SUBSTITUTE_GLOBAL;
     }
@@ -4610,31 +4612,28 @@ Pattern_substitute(PatternObject *self,
             subject_length + count * repl_length + 16
         );
 
-        if (replacement_shape == SUBSTITUTE_REPLACEMENT_LITERAL) {
-            bounded_max_outlen = initial_outlen;
-        } else {
-            /* Exactly one capture can contribute at most one whole subject
-             * per accepted replacement. The first allocation uses the usual
-             * compact bound; only a genuine expansion overflow grows
-             * geometrically toward this strict linear ceiling. */
+        /* The callout runs after rendering the stopping match. Include that
+         * temporary replacement even though it will be discarded. Without
+         * OVERFLOW_LENGTH a small buffer returns immediately instead of
+         * simulating replacements with the callout disabled. */
+        Py_ssize_t per_replacement = repl_length;
+        if (replacement_shape != SUBSTITUTE_REPLACEMENT_LITERAL) {
+            /* A single capture can contribute at most one whole subject. */
             if (subject_length > PY_SSIZE_T_MAX - repl_length) {
                 PyErr_NoMemory();
                 goto error;
             }
-            Py_ssize_t per_replacement = subject_length + repl_length;
-            if (per_replacement >
-                (PY_SSIZE_T_MAX - subject_length - 16) / count) {
-                PyErr_NoMemory();
-                goto error;
-            }
-            bounded_max_outlen = (PCRE2_SIZE)(
-                subject_length + count * per_replacement + 16
-            );
+            per_replacement += subject_length;
         }
-        if (bounded_max_outlen < initial_outlen) {
+        Py_ssize_t rendered_matches = count + 1;
+        if (per_replacement >
+            (PY_SSIZE_T_MAX - subject_length - 16) / rendered_matches) {
             PyErr_NoMemory();
             goto error;
         }
+        bounded_max_outlen = (PCRE2_SIZE)(
+            subject_length + rendered_matches * per_replacement + 16
+        );
     }
     PCRE2_SIZE outlen = initial_outlen;
     PCRE2_SIZE out_capacity = initial_outlen;
@@ -4653,7 +4652,10 @@ Pattern_substitute(PatternObject *self,
     (void)pcre2_pattern_info(self->code, PCRE2_INFO_JITSIZE, &code_jit_size);
     int guard_jit = (jit_stack != NULL) || code_jit_size != 0;
 
-    for (int attempts = 0; attempts < 5; ++attempts) {
+    /* Bounded output grows by at most ten times the initial capacity:
+     * four doublings plus one optional no-JIT retry. */
+    int max_attempts = count > 1 ? 6 : 5;
+    for (int attempts = 0; attempts < max_attempts; ++attempts) {
         limit_state.stopped = 0;
         int rc;
         /* The substitute callout (count limit) is C-only, and the subject,
