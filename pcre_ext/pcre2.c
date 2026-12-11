@@ -6957,6 +6957,24 @@ static void initialize_pcre2_version(void);
 
 
 static PyObject *
+module_has_buffer_protocol(PyObject *Py_UNUSED(module), PyObject *subject)
+{
+    return PyBool_FromLong(PyObject_CheckBuffer(subject));
+}
+
+static PyObject *
+module_buffer_size(PyObject *Py_UNUSED(module), PyObject *subject)
+{
+    Py_buffer buffer;
+    if (acquire_contiguous_buffer(subject, &buffer) < 0) {
+        return NULL;
+    }
+    Py_ssize_t length = buffer.len;
+    PyBuffer_Release(&buffer);
+    return PyLong_FromSsize_t(length);
+}
+
+static PyObject *
 module_snapshot_buffer(PyObject *Py_UNUSED(module), PyObject *subject)
 {
     const char *data;
@@ -6974,6 +6992,8 @@ module_validate_literal_subject(PyObject *Py_UNUSED(module), PyObject *subject)
 }
 
 static PyMethodDef module_methods[] = {
+    {"_has_buffer_protocol", module_has_buffer_protocol, METH_O, NULL},
+    {"_buffer_size", module_buffer_size, METH_O, NULL},
     {"_snapshot_buffer", module_snapshot_buffer, METH_O, NULL},
     {"_validate_literal_subject", module_validate_literal_subject, METH_O, NULL},
     {"compile", (PyCFunction)module_compile, METH_VARARGS | METH_KEYWORDS, PyDoc_STR("Compile a pattern into a PCRE2 Pattern object." )},

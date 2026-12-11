@@ -43,20 +43,35 @@ popcountll(uint64_t value)
 }
 #endif
 
+int
+acquire_contiguous_buffer(PyObject *obj, Py_buffer *buffer)
+{
+    // Prefer a simple byte export. Some exporters require structured buffer
+    // flags even when the storage is contiguous.
+    if (PyObject_GetBuffer(obj, buffer, PyBUF_SIMPLE) < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_BufferError)) {
+            return -1;
+        }
+        PyErr_Clear();
+        if (PyObject_GetBuffer(obj, buffer, PyBUF_FULL_RO) < 0) {
+            return -1;
+        }
+    }
+    if (!PyBuffer_IsContiguous(buffer, 'C')) {
+        PyBuffer_Release(buffer);
+        PyErr_SetString(PyExc_BufferError, "buffer must be C-contiguous");
+        return -1;
+    }
+    return 0;
+}
+
 static PyObject *
 prepare_buffer(PyObject *obj, const char **data_out, Py_ssize_t *length_out,
                int borrow_immutable_view)
 {
-    // Balance a direct buffer export instead of deriving another memoryview
-    // from a view that other threads may be matching at the same time.
+    // Balance a direct export without deriving a shared memoryview.
     Py_buffer buffer;
-    if (PyObject_GetBuffer(obj, &buffer, PyBUF_FULL_RO) < 0) {
-        return NULL;
-    }
-
-    if (!PyBuffer_IsContiguous(&buffer, 'C')) {
-        PyBuffer_Release(&buffer);
-        PyErr_SetString(PyExc_TypeError, "buffer must be C-contiguous");
+    if (acquire_contiguous_buffer(obj, &buffer) < 0) {
         return NULL;
     }
 
