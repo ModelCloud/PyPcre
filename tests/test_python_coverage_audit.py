@@ -677,6 +677,29 @@ def test_split_legacy_backend_fallback_and_limit() -> None:
     assert no_split.split("a,b", maxsplit=-1) == ["a,b"]
 
 
+@pytest.mark.parametrize("encode", [str, str.encode])
+def test_python_split_fallback_preserves_unmatched_captures_and_stops(encode):
+    class OptionalSplitPattern(_LegacyNoSplitPattern):
+        pattern = encode("(,)|(;)")
+        capture_count = 2
+
+        def __init__(self):
+            self.separators = []
+
+        def finditer(self, *args, **kwargs):
+            for match in super().finditer(*args, **kwargs):
+                self.separators.append(match.span())
+                yield match
+
+    backend = OptionalSplitPattern()
+    wrapped = pcre_mod.Pattern(backend)
+    subject = encode("a,b;c")
+    reference = re.compile(backend.pattern)
+    assert wrapped.split(subject, maxsplit=1) == reference.split(subject, maxsplit=1)
+    assert backend.separators == [(1, 2)]
+    assert wrapped.split(subject) == reference.split(subject)
+
+
 @pytest.mark.parametrize(
     ("pattern", "subject"),
     [("", "aé"), (b"", b"a\xff")],

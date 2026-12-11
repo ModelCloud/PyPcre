@@ -5151,6 +5151,16 @@ Pattern_split(PatternObject *self,
         goto error;
     }
 
+    result = PyList_New(0);
+    if (result == NULL) {
+        goto error;
+    }
+    Py_ssize_t last_end = 0;
+    PyObject *tail = NULL;
+    if (maxsplit < 0) {
+        goto split_append_tail;
+    }
+
     uint32_t capture_count = self->capture_count;
 
     match_data = pattern_match_data_acquire(self, &match_data_from_pattern);
@@ -5189,11 +5199,6 @@ Pattern_split(PatternObject *self,
     }
     uint32_t available_pairs = pcre2_get_ovector_count(match_data);
 
-    result = PyList_New(0);
-    if (result == NULL) {
-        goto error;
-    }
-    Py_ssize_t last_end = 0;
     Py_ssize_t current_byte = 0;
     Py_ssize_t splits_done = 0;
     GlobalMatchRetry retry = GLOBAL_NO_RETRY;
@@ -5203,9 +5208,6 @@ Pattern_split(PatternObject *self,
     int release_gil_for_match = PCRE2_SHOULD_DETACH(subject_length_bytes);
 
     while (1) {
-        if (maxsplit < 0) {
-            break;
-        }
         if (maxsplit > 0 && splits_done >= maxsplit) {
             break;
         }
@@ -5360,8 +5362,9 @@ split_no_match:
             : advance_one_character(utf8_data, subject_length_bytes, current_byte, single_byte);
     }
 
-    PyObject *tail = extract_value_from_offsets(subject_obj, utf8_data, subject_is_bytes,
-                                                subject_is_ascii, last_end, subject_length_bytes);
+split_append_tail:
+    tail = extract_value_from_offsets(subject_obj, utf8_data, subject_is_bytes,
+                                      subject_is_ascii, last_end, subject_length_bytes);
     if (tail == NULL) {
         goto error;
     }
@@ -5490,7 +5493,7 @@ Pattern_split_literal_capture_fast(PatternObject *self,
     if (maxsplit == -1 && PyErr_Occurred()) {
         return NULL;
     }
-    if (!subject_is_bytes && maxsplit >= 0 && validate_literal_subject(args[0]) < 0) {
+    if (!subject_is_bytes && validate_literal_subject(args[0]) < 0) {
         return NULL;
     }
     Py_ssize_t split_limit = maxsplit == 0
@@ -5582,7 +5585,7 @@ Pattern_split_literal_captures_fast(PatternObject *self,
     if (maxsplit == -1 && PyErr_Occurred()) {
         return NULL;
     }
-    if (!subject_is_bytes && maxsplit >= 0 && validate_literal_subject(args[0]) < 0) {
+    if (!subject_is_bytes && validate_literal_subject(args[0]) < 0) {
         return NULL;
     }
     Py_ssize_t split_limit = maxsplit == 0
