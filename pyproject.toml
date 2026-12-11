@@ -35,9 +35,11 @@ keywords = ["regex", "pcre2", "bindings"]
 
 [project.urls]
 Homepage = "https://github.com/ModelCloud/PyPcre"
+Documentation = "https://github.com/ModelCloud/PyPcre/wiki"
 
 [tool.setuptools]
 packages = ["pcre"]
+include-package-data = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
