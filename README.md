@@ -281,8 +281,8 @@ numbers = pattern.findall(b"line 1\nline 22")
   returns the original subject and capture bytes remain stable.
   Substitution callbacks also see the original subject in `Match.string`.
   They can return `None` to delete a match or a contiguous buffer to replace
-  a bytes match. Match and find operations retain an
-  independent export of contiguous views backed by exact `bytes`. Other
+  a bytes match. Match and find operations can retain the immutable storage
+  behind contiguous views backed by exact `bytes`. Other
   buffers are snapshotted before matching, including read-only views of
   mutable storage. Searching a 200 MB `mmap` therefore allocates a 200 MB copy
   per call. For very large mapped inputs, match over slices or chunks.

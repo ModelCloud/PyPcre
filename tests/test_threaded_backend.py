@@ -213,6 +213,17 @@ class TestThreadedBackend(unittest.TestCase):
         ensure_pool.assert_called_once()
         self.assertEqual([match.group() for match in matches], [b"a"] * 40)
 
+    def test_parallel_map_keeps_shared_memoryview_live(self):
+        self._skip_if_thread_barred()
+        pattern = pcre.compile(b"a", Flag.THREADS)
+        with memoryview(array("H", [0x6161] * 64)) as view:
+            subjects = [view] * 40
+            for _ in range(100):
+                matches = pattern.parallel_map(subjects, max_workers=2, endpos=1)
+                self.assertTrue(view.c_contiguous)
+                self.assertTrue(all(match.string is view for match in matches))
+        self.assertEqual([match.group() for match in matches], [b"a"] * 40)
+
     def test_parallel_findall_uses_literal_specializations(self):
         self._skip_if_thread_barred()
         subjects = ["token-id," * 1000 + str(index) for index in range(12)]
