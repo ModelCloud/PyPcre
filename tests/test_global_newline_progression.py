@@ -63,3 +63,22 @@ def test_crlf_firstline_includes_end_of_subject(require_jit_backend, as_bytes):
     assert regex.findall(subject) == [subject[:0]]
     assert regex.split(subject) == [subject, subject[:0]]
     assert regex.subn(replacement, subject) == (subject + replacement, 1)
+
+
+def test_global_iteration_retries_from_later_zero_width_match(engine):
+    regex = pcre.compile(r"(?<=\G.)", engine)
+
+    assert [m.start() for m in regex.finditer("abcd")] == [1, 2, 3, 4]
+    assert [m.start() for m in regex.finditer("abcd", 1, 3)] == [2, 3]
+    assert regex.findall("abcd") == ["", "", "", ""]
+    assert regex.split("abcd") == ["a", "b", "c", "d", ""]
+    assert regex.subn("_", "abcd") == ("a_b_c_d_", 4)
+    assert regex.subn(lambda _: "_", "abcd") == ("a_b_c_d_", 4)
+
+
+def test_nul_global_replacements_keep_both_crlf_positions():
+    subject = "A\r\nB"
+
+    assert pcre.subn("(*NUL)", "_", subject, count=3) == ("_A_\r_\nB", 3)
+    assert pcre.sub("(*NUL)", "_", subject, count=3) == "_A_\r_\nB"
+    assert pcre.subn("(*NUL)()", r"[\1]", subject, count=3) == ("[]A[]\r[]\nB", 3)
