@@ -93,12 +93,13 @@ typedef struct {
 
     /*
      * Return 1 with the next non-empty span, 0 on exhaustion, or -1 on error.
-     * The snapshot is validated once. Exhaustion and errors are terminal.
+     * The snapshot is validated once. Exhaustion and match errors are terminal
+     * and release the match state and retained pattern reference immediately.
      */
     int (*iterator_next)(pypcre_match_iterator *iterator,
                           size_t *start, size_t *end);
 
-    /* Release the snapshot, match state, and the retained pattern. */
+    /* Free the handle and snapshot, and release any remaining match state. */
     void (*iterator_free)(pypcre_match_iterator *iterator);
 } PyPcreApi;
 

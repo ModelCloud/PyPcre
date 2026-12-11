@@ -235,10 +235,7 @@ def test_abi_compiles_a_zero_length_pattern():
         api.free(pattern)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="needs malloc zone statistics")
-def test_abi_releases_oversized_match_storage():
-    from concurrent.futures import ThreadPoolExecutor
-
+def _malloc_used():
     class Allocations(ctypes.Structure):
         _fields_ = [
             ("blocks", ctypes.c_uint),
@@ -251,10 +248,14 @@ def test_abi_releases_oversized_match_storage():
     stats.argtypes = [ctypes.c_void_p, ctypes.POINTER(Allocations)]
     stats.restype = None
 
-    def used():
-        value = Allocations()
-        stats(None, ctypes.byref(value))
-        return value.used
+    value = Allocations()
+    stats(None, ctypes.byref(value))
+    return value.used
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs malloc zone statistics")
+def test_abi_releases_oversized_match_storage():
+    from concurrent.futures import ThreadPoolExecutor
 
     def match_long_subject():
         api = _api()
@@ -275,9 +276,9 @@ def test_abi_releases_oversized_match_storage():
             api.free(pattern)
 
     with ThreadPoolExecutor(1) as pool:
-        before = pool.submit(used).result()
+        before = pool.submit(_malloc_used).result()
         pool.submit(match_long_subject).result()
-        after = pool.submit(used).result()
+        after = pool.submit(_malloc_used).result()
         assert after - before < 4 * 1024 * 1024
 
 
@@ -360,3 +361,26 @@ def test_abi_jit_start_optimization_preserves_matches():
             api.iterator_free(iterator)
     finally:
         api.free(pattern)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs malloc zone statistics")
+def test_abi_exhausted_iterator_releases_match_storage():
+    api = _api()
+    expression = rb"(*NO_JIT)(?:[a-z],?)*END"
+    subject = b"a," * 50_000 + b"END"
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+    iterator = api.iterator_create(pattern, subject, len(subject))
+    api.free(pattern)
+    assert iterator
+    start = ctypes.c_size_t()
+    end = ctypes.c_size_t()
+    try:
+        before = _malloc_used()
+        assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+        assert (start.value, end.value) == (0, len(subject))
+        for _ in range(2):
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
+        assert _malloc_used() - before < 4 * 1024 * 1024
+    finally:
+        api.iterator_free(iterator)
