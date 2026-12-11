@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import re as _std_re
 import warnings as _warnings
 from collections.abc import Iterable, Iterator, Mapping
@@ -121,6 +122,17 @@ _MODULE_CACHE_EPOCH = 0
 _THREAD_CACHE_DEFAULT = get_thread_default()
 _DEFAULT_COMPILE_LOCAL = local()
 _LOCAL_CACHE_NAMES = ("cache", "flagged_cache")
+
+
+def _reset_wrapper_locks_after_fork() -> None:
+    global _DEFAULT_CONFIG_LOCK, _MODULE_CACHE_EPOCH_LOCK
+    _DEFAULT_CONFIG_LOCK = RLock()
+    _MODULE_CACHE_EPOCH_LOCK = RLock()
+
+
+if hasattr(os, "register_at_fork") and not globals().get("_WRAPPER_FORK_REGISTERED", False):
+    os.register_at_fork(after_in_child=_reset_wrapper_locks_after_fork)
+    _WRAPPER_FORK_REGISTERED = True
 
 
 _THREAD_MODE_DISABLED = "disabled"

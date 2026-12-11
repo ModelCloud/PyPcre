@@ -786,3 +786,36 @@ def test_jit_stack_release_respects_current_limits(global_cache):
     if not result["jit"]:
         pytest.skip("requires JIT")
     assert result == {"jit": True, "after_old": 0, "after_new": 1}
+
+
+@pytest.mark.parametrize("value", [0.9, float("inf"), "3"])
+def test_set_cache_limit_rejects_non_integer_capacity(value):
+    before = pcre.get_cache_limit()
+    with pytest.raises(TypeError, match="cache limit"):
+        pcre.set_cache_limit(value)
+    assert pcre.get_cache_limit() == before
+
+
+def test_set_cache_limit_accepts_integer_index():
+    class Capacity:
+        def __index__(self):
+            return 3
+
+    pcre.set_cache_limit(Capacity())
+    assert pcre.get_cache_limit() == 3
+
+
+def test_setting_same_effective_thread_limit_keeps_hot_compile_entry(monkeypatch):
+    from pcre import pcre as core
+
+    pcre.set_cache_limit(None)
+    source = "unchanged-local-limit"
+    pattern = pcre.compile(source)
+
+    def unexpected_lookup(*args, **kwargs):
+        raise AssertionError("an unchanged limit invalidated the warm module lookup")
+
+    monkeypatch.setattr(core, "_cached_module_pattern", unexpected_lookup)
+    pcre.set_cache_limit(256)
+    assert pcre.get_cache_limit() == 256
+    assert pcre.compile(source) is pattern
