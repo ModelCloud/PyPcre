@@ -29,13 +29,13 @@ class Flag(IntFlag):
 
     """Bit flags accepted by the Python PCRE2 bindings."""
     ANCHORED: int = 0x80000000
-    """Compile: Force matches to start at the first code unit of the subject."""
+    """Compile: Anchor matching to the supplied starting offset."""
     NO_UTF_CHECK: int = 0x40000000
     """Compile: Skip UTF validity checks; the caller guarantees pattern and subject integrity."""
     ENDANCHORED: int = 0x20000000
     """Compile: Require matches to extend to the final code unit of the subject."""
     ALLOW_EMPTY_CLASS: int = 0x00000001
-    """Compile: Permit empty character classes ([]) to match the empty string.
+    """Compile: Permit empty character classes ([]), which match no character.
 Execute alias Flag.NOTBOL: Treat the current match position as not being at the start of a line."""
     ALT_BSUX: int = 0x00000002
     """Compile: Interpret \\u, \\U, and \\x using ECMAScript-style escape rules.
@@ -48,10 +48,12 @@ Execute alias Flag.NOTEMPTY: Reject matches of the empty string."""
 Execute alias Flag.NOTEMPTY_ATSTART: Reject empty-string matches at the starting offset."""
     DOLLAR_ENDONLY: int = 0x00000010
     """Compile: Make $ match only at the absolute end, not before a trailing newline.
-Execute alias Flag.PARTIAL_SOFT: Allow partial matches while continuing to search for full matches."""
+Execute alias Flag.PARTIAL_SOFT: Prefer a full match if available. Python raises
+PcreErrorPartial when the engine reports a partial match."""
     DOTALL: int = 0x00000020
     """Compile: Allow dot (.) to match newline characters.
-Execute alias Flag.PARTIAL_HARD: Return partial matches immediately without continuing the scan."""
+Execute alias Flag.PARTIAL_HARD: Stop on a partial match. Python raises
+PcreErrorPartial instead of returning a Match. Neither partial option supports fullmatch()."""
     DUPNAMES: int = 0x00000040
     """Compile: Allow multiple capture groups to share the same symbolic name.
 Execute alias Flag.DFA_RESTART: Resume DFA matching after a partial match using saved state."""
@@ -59,7 +61,7 @@ Execute alias Flag.DFA_RESTART: Resume DFA matching after a partial match using 
     """Compile: Ignore unescaped whitespace and #-comments in the pattern.
 Execute alias Flag.DFA_SHORTEST: In DFA mode, prefer the shortest possible match."""
     FIRSTLINE: int = 0x00000100
-    """Compile: Restrict matches so they cannot cross newline boundaries in the subject.
+    """Compile: Require an unanchored match to start before or at the first newline.
 Execute alias Flag.SUBSTITUTE_GLOBAL: Replace every occurrence in the subject during substitution."""
     MATCH_UNSET_BACKREF: int = 0x00000200
     """Compile: Treat unset backreferences as empty matches during execution.

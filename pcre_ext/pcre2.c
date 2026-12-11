@@ -5848,7 +5848,7 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
 
     uint32_t compile_options = options;
 #if defined(PCRE2_NEVER_BACKSLASH_C)
-    if (!is_bytes) {
+    if (!is_bytes && (options & PCRE2_LITERAL) == 0) {
         compile_options |= PCRE2_NEVER_BACKSLASH_C;
     }
 #endif
