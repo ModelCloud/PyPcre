@@ -209,7 +209,7 @@ engines.
 pip install PyPcre
 ```
 
-PyPcre requires CPython 3.10 or later.
+PyPcre requires CPython 3.10 or later and loads in the main interpreter.
 PyPI publishes source distributions. Source builds use the system `libpcre2-8`
 by default when available. The [Release workflow](https://github.com/ModelCloud/PyPcre/actions/workflows/release.yml)
 provides built wheels as workflow artifacts. Its Linux x86_64 and macOS wheels
@@ -325,11 +325,14 @@ load_pypcre_api(void)
 }
 ```
 
-Call `load_pypcre_api()` with an attached Python thread state and propagate its
-Python exception if it returns `NULL`. The wheel installs the header under
-the directory containing the `pcre_ext_c` extension. Find that directory with
+Call `load_pypcre_api()` with a thread state attached to the main interpreter
+and propagate its Python exception if it returns `NULL`. The wheel installs
+the header under the directory containing the `pcre_ext_c` extension. Find it with
 `python -c 'import pathlib, pcre_ext_c; print(pathlib.Path(pcre_ext_c.__file__).resolve().parent)'`
 and add it to the compiler's include path.
+The [standalone C example](https://github.com/ModelCloud/PyPcre/wiki/Native-C-Example)
+uses the selected interpreter's linker configuration and adapts to ABI versions
+1, 2, and 3.
 
 ### Common examples 🧪
 
