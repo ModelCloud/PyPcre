@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import operator
 import re as _std_re
+import sys
 from functools import lru_cache
 from threading import local
 from typing import Any, List
@@ -50,13 +51,16 @@ def is_bytes_like(value: Any) -> bool:
     return True
 
 
+def validate_count_size(count: int) -> None:
+    if count < -sys.maxsize - 1 or count > sys.maxsize:
+        raise OverflowError("count does not fit a platform-sized integer")
+
+
 def normalise_count(value: Any) -> int | None:
     if value is None:
         return None
-    try:
-        count = operator.index(value)
-    except TypeError as exc:  # pragma: no cover - defensive
-        raise exc
+    count = operator.index(value)
+    validate_count_size(count)
     if count == 0:
         return None
     if count < 0:

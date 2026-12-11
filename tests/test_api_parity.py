@@ -658,3 +658,28 @@ def test_never_utf_text_requires_ascii_subjects():
     assert pcre.compile(b".", Flag.NEVER_UTF).findall(b"\xc3\xa9") == [
         b"\xc3", b"\xa9"
     ]
+
+
+@pytest.mark.parametrize("method", ["sub", "subn"])
+@pytest.mark.parametrize("source", ["a", "."])
+@pytest.mark.parametrize("count", [-(10**25), 10**25])
+def test_substitution_counts_must_fit_platform_index(method, source, count):
+    compiled = pcre.compile(source)
+    for subject in ("", "a"):
+        with pytest.raises(OverflowError):
+            getattr(compiled, method)("X", subject, count=count)
+        with pytest.raises(OverflowError):
+            getattr(pcre, method)(source, lambda match: "X", subject, count=count)
+
+
+@pytest.mark.parametrize("source, subject", [("a", b"abc"), (b"a", "abc")])
+def test_negative_split_limit_still_validates_the_subject(source, subject):
+    with pytest.raises(TypeError):
+        pcre.compile(source).split(subject, -1)
+    with pytest.raises(TypeError):
+        pcre.split(source, subject, maxsplit=-1)
+
+
+def test_literal_split_rejects_out_of_range_negative_limit():
+    with pytest.raises(OverflowError):
+        pcre.split("a", "abc", maxsplit=-(10**25))

@@ -323,7 +323,8 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
 - Substitution helpers enforce the same type rules as the standard library
   `re` module: string patterns require string replacements, byte patterns
   require bytes-like replacements, and callable replacements receive the
-  wrapped `Match`.
+  wrapped `Match`. Counts in `split()`, `sub()`, and `subn()` must fit a
+  platform-sized signed integer.
 - `compile()` accepts native `Flag` values as well as compatible
   `re.RegexFlag` members from the standard library. Supported stdlib flags
   map 1:1 to PCRE2 options (`IGNORECASE→CASELESS`, `MULTILINE→MULTILINE`,
