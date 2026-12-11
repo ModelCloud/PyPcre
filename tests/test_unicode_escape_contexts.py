@@ -18,6 +18,7 @@ import pcre_ext_c as raw
         (r"\#\u0041", r"\#\x{0041}", "#A", pcre.Flag.EXTENDED),
         (r"[#\u0041]", r"[#\x{0041}]", "A", pcre.Flag.EXTENDED),
         (r"[[:alpha:]#\u0041]", r"[[:alpha:]#\x{0041}]", "#", pcre.Flag.EXTENDED),
+        (r"(?x)[[:incomplete]\u0041[[:alpha:]]", r"(?x)[[:incomplete]\x{0041}[[:alpha:]]", "[AB", 0),
         ("a # \\U00110000\n\\u0042", "a # \\U00110000\n\\x{0042}", "aB", pcre.Flag.EXTENDED),
         ("(?x)a # \\U00110000\n\\u0042", "(?x)a # \\U00110000\n\\x{0042}", "aB", 0),
         ("(?x:a # \\U00110000\n) #\\u0042", "(?x:a # \\U00110000\n) #\\x{0042}", "a #B", 0),

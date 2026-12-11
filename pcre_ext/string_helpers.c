@@ -569,6 +569,25 @@ opaque_group_end(const char *start, const char *end, uint32_t options)
     return NULL;
 }
 
+static const char *
+posix_class_end(const char *start, const char *end)
+{
+    if (end - start < 2 || (start[1] != ':' && start[1] != '.' && start[1] != '=')) {
+        return NULL;
+    }
+    char delimiter = start[1];
+    for (const char *p = start + 2; end - p >= 2; ++p) {
+        if (p[0] == '\\' && (p[1] == ']' || p[1] == '\\')) {
+            ++p;
+        } else if (p[0] == ']' || (p[0] == '[' && p[1] == delimiter)) {
+            break;
+        } else if (p[0] == delimiter && p[1] == ']') {
+            return p + 2;
+        }
+    }
+    return NULL;
+}
+
 /* Return the closing ) or : of a recognized option setting. */
 static const char *
 extended_option_setting(const char *start, const char *end, int *extended)
@@ -693,16 +712,7 @@ module_translate_unicode_escapes(PyObject *Py_UNUSED(module), PyObject *args)
             class_state = perl_class ? 3 : 1;
             class_depth = 1;
         } else if (class_state != 0 && *p != '\\') {
-            if (*p == '[' && end - p >= 2 &&
-                (p[1] == ':' || p[1] == '.' || p[1] == '=')) {
-                /* A POSIX construct has its own closing bracket. */
-                const char *q = p + 2;
-                while (end - q >= 2 && (q[0] != p[1] || q[1] != ']')) {
-                    ++q;
-                }
-                if (end - q >= 2) {
-                    copy_through = q + 2;
-                }
+            if (*p == '[' && (copy_through = posix_class_end(p, end)) != NULL) {
                 class_state = 3;
             } else if (*p == '[' && (nested_classes || perl_class)) {
                 ++class_depth;
