@@ -98,3 +98,16 @@ def test_wsl_windows_uses_pkg_config(monkeypatch, setup_module):
     assert ("PCRE2_CODE_UNIT_WIDTH", "8") in config["define_macros"]
     assert "/mingw64/lib" in config["library_dirs"]
     assert "pcre2-8" in config["libraries"]
+
+
+def test_extension_uses_distribution_version(setup_module):
+    from setuptools import Distribution
+
+    command = setup_module.PyPcreBuildExt(Distribution({"version": "1.2.3rc4"}))
+    command.compiler = mock.Mock()
+    with mock.patch.object(setup_module.build_ext, "build_extensions") as build:
+        command.build_extensions()
+
+    command.compiler.define_macro.assert_called_once_with("PYPCRE_VERSION", '"1.2.3rc4"')
+    build.assert_called_once_with()
+    assert "pyproject.toml" in setup_module.EXTENSION.depends
