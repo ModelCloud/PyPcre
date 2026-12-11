@@ -261,7 +261,8 @@ numbers = pattern.findall(b"line 1\nline 22")
 Native consumers that need PCRE2-speed matching without the Python object
 layer can use the stable `pypcre._abi` capsule. It exposes compile, free,
 next-match, and capture-count operations that are safe to call with the GIL
-released; patterns are immutable and match state is per thread.
+released; patterns are immutable and match state is per thread. The ABI uses
+the PCRE2 interpreter when JIT support or a JIT stack is unavailable.
 
 ```c
 #include "pcre/include/pypcre_abi.h"
