@@ -499,6 +499,8 @@ Release builds disable host-native compiler flags. Linux x86_64 release wheels
 target manylinux glibc 2.28 and include the pinned PCRE2 library. macOS wheels
 also include the pinned library and advertise the architecture slices present
 in the compiled extension.
+Source and binary distributions include the pinned PCRE2 and SLJIT notices
+alongside PyPcre's license.
 
 The extension links against an existing `libpcre2-8` installation. Install the development headers for your platform before building,
 for example `apt install libpcre2-dev` on Debian/Ubuntu, `dnf install pcre2-devel`
