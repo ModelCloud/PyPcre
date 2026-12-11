@@ -1,8 +1,8 @@
 name: Release
 
 concurrency:
-  group: ${{ github.event.inputs.ref || github.ref }}-workflow-release
-  cancel-in-progress: true
+  group: ${{ github.event.inputs.ref || github.ref }}-workflow-release-${{ (github.event_name == 'release' || github.event.inputs.upload_pypi == 'true') && 'publish' || 'build' }}
+  cancel-in-progress: ${{ github.event_name != 'release' && github.event.inputs.upload_pypi != 'true' }}
 
 on:
   push:
@@ -54,7 +54,7 @@ jobs:
       - name: Install requirements
         run: |
           pip install uv
-          uv pip install build "setuptools>=77.0.1,<83" twine packaging -U --system
+          uv pip install build twine -U --system
 
       - name: Build package
         run: |
@@ -108,7 +108,7 @@ jobs:
           which python
           python -V
           pip install uv
-          uv pip install build "setuptools>=77.0.1,<83" twine packaging cmake wheel ninja -U --system
+          uv pip install build twine -U --system
 
       - name: Compile Linux wheel
         if: runner.os == 'Linux'
@@ -128,7 +128,7 @@ jobs:
           PYPCRE_BUILD_FROM_SOURCE: ${{ runner.os == 'macOS' && '1' || '' }}
         run: |
           python -V
-          python -m build -w --no-isolation
+          python -m build -w
 
       - name: Test install
         shell: bash
