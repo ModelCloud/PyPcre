@@ -5,6 +5,7 @@
 
 import inspect
 import re
+import sys
 from enum import IntFlag
 
 import pcre
@@ -448,6 +449,25 @@ def test_memoryview_findall_and_noncontiguous_views():
     assert pcre.findall(source, subject) == []
     assert pcre.findall(source, subject[::2]) == [b"b"]
     assert pcre.search(source, subject[::2]).group() == b"abc"
+
+
+@pytest.mark.parametrize("method", ["match", "search", "fullmatch", "findall", "finditer"])
+def test_out_of_range_negative_endpos_raises_before_clamping(method):
+    class IndexBound:
+        def __index__(self):
+            return -sys.maxsize - 2
+
+    compiled = pcre.compile("")
+    expected = re.compile("")
+    for endpos in (-sys.maxsize - 2, IndexBound()):
+        with pytest.raises(OverflowError):
+            getattr(expected, method)("abc", endpos=endpos)
+        with pytest.raises(OverflowError):
+            getattr(compiled, method)("abc", endpos=endpos)
+    result = getattr(compiled, method)("abc", endpos=-sys.maxsize - 1)
+    if method == "finditer":
+        result = list(result)
+    assert result
 
 
 def test_pattern_methods_accept_positional_pos_like_re():

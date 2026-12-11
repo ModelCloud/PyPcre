@@ -13,6 +13,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import weakref
 from types import MappingProxyType
 
 import pcre_ext_c as raw
@@ -130,6 +131,25 @@ def test_match_expand_literal_template_keeps_replacement_semantics() -> None:
     bytes_match = pcre.compile(b"(?P<word>word)").fullmatch(b"word")
     assert bytes_match is not None
     assert bytes_match.expand(bytearray(b"literal $1")) == b"literal $1"
+
+
+def test_finditer_reversed_range_does_not_acquire_match_state() -> None:
+    pattern = pcre.compile(b"a", pcre.Flag.NO_JIT)
+    cache_size = raw.get_match_data_cache_size()
+    raw.set_match_data_cache_size(1)
+    raw.clear_match_data_cache()
+    try:
+        subject = memoryview(b"abc")
+        subject_ref = weakref.ref(subject)
+        iterator = pattern.finditer(subject, pos=2, endpos=1)
+        del subject
+        assert list(iterator) == []
+        assert subject_ref() is None
+        del iterator
+        assert raw.get_match_data_cache_count() == 0
+    finally:
+        raw.clear_match_data_cache()
+        raw.set_match_data_cache_size(cache_size)
 
 
 def test_pattern_clamps_start_past_end_for_empty_match() -> None:

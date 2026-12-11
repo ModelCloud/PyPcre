@@ -355,8 +355,9 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
 
 - Module-level helpers and the `Pattern` class follow the same call shapes as
   the standard library `re` module, including `pos`, `endpos`, and `flags`
-  behavior. After clamping bounds to the subject, PyPcre returns None for a
-  reversed range even for a zero-width prefix match.
+  behavior. Bounds must fit a platform-sized signed integer. After clamping
+  bounds to the subject, PyPcre returns None for a reversed range even for a
+  zero-width prefix match.
 - Python 3.15's `prefixmatch()` alias is available at both the module level
   and on compiled `Pattern` objects, and `re.NOFLAG` is re-exported as the
   zero-value compatibility alias.

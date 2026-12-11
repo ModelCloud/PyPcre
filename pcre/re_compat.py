@@ -72,7 +72,10 @@ def normalise_count(value: Any) -> int | None:
 def resolve_endpos(subject: Any, endpos: int | None) -> int:
     if endpos is None:
         return len(subject)
-    return max(0, operator.index(endpos))
+    end = operator.index(endpos)
+    if end < -sys.maxsize - 1 or end > sys.maxsize:
+        raise OverflowError("endpos does not fit a platform-sized integer")
+    return max(0, end)
 
 
 def compute_next_pos(current: int, span: tuple[int, int], endpos: int | None) -> int:
