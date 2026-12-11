@@ -130,6 +130,21 @@ def test_bounded_callout_is_cleared_before_context_reuse():
     assert pattern.sub(r"[\1]", "x" * 12, count=4) == "[x]" * 4 + "x" * 8
 
 
+@pytest.mark.parametrize("suffix", ["", r"\1", r"\g<word>", r"\n\g<word>", "$"])
+@pytest.mark.parametrize("count", [0, 1, 2, 9])
+def test_substitution_preserves_surrogateescaped_replacement_text(suffix, count):
+    source = r"(?P<word>[a-z])"
+    replacement = b"\x80".decode("ascii", errors="surrogateescape") + suffix
+    subject = "abc!"
+    pattern = pcre.compile(source)
+    expected, matches = re.subn(source, replacement, subject, count=count)
+
+    assert pattern.sub(replacement, subject, count=count) == expected
+    assert pattern.subn(replacement, subject, count=count) == (expected, matches)
+    assert pcre.sub(source, replacement, subject, count=count) == expected
+    assert pcre.subn(source, replacement, subject, count=count) == (expected, matches)
+
+
 def test_small_bounded_references_do_not_grow_template_cache():
     from pcre import pcre as pcre_module
 

@@ -1127,11 +1127,13 @@ class Pattern:
             )
             has_dollar = "$" in repl if replacement_is_text else b"$" in repl
             if not has_escape and not has_dollar:
-                if count == 0:
-                    return _RAW_SUBSTITUTE_FAST(self._pattern, subject, repl)[0]
-                return _RAW_SUBSTITUTE_FAST(
-                    self._pattern, subject, repl, count
-                )[0]
+                direct = (
+                    _RAW_SUBSTITUTE_FAST(self._pattern, subject, repl)
+                    if count == 0
+                    else _RAW_SUBSTITUTE_FAST(self._pattern, subject, repl, count)
+                )
+                if direct is not NotImplemented:
+                    return direct[0]
             if (
                 has_escape
                 and not has_dollar
@@ -1203,9 +1205,13 @@ class Pattern:
         ):
             fast_substitute = getattr(self._pattern, "_substitute_fast", None)
             if fast_substitute is not None:
-                if count == 0:
-                    return fast_substitute(subject, repl)
-                return fast_substitute(subject, repl, count)
+                direct_result = (
+                    fast_substitute(subject, repl)
+                    if count == 0
+                    else fast_substitute(subject, repl, count)
+                )
+                if direct_result is not NotImplemented:
+                    return direct_result
 
         # One exact, valid Python capture reference can be translated to
         # PCRE2's equivalent replacement syntax with call-local state only.
@@ -1271,13 +1277,17 @@ class Pattern:
                             fast_substitute = getattr(
                                 self._pattern, "_substitute_fast", None
                             )
-                            if fast_substitute is not None:
-                                return fast_substitute(subject, template)
-                            return backend_substitute(
-                                subject, replacement=template, count=0
+                            backend_result = (
+                                fast_substitute(subject, template)
+                                if fast_substitute is not None
+                                else backend_substitute(
+                                    subject, replacement=template, count=0
+                                )
                             )
                         except TypeError:
-                            pass
+                            backend_result = NotImplemented
+                        if backend_result is not NotImplemented:
+                            return backend_result
                     try:
                         if type(self) is Pattern and type(template) in (str, bytes):
                             parsed_template, pcre2_repl = _cached_replacement_parts(
@@ -1301,10 +1311,12 @@ class Pattern:
                         fast_substitute = getattr(
                             self._pattern, "_substitute_fast", None
                         )
-                        if fast_substitute is not None:
-                            return fast_substitute(subject, pcre2_repl)
-                        backend_result = backend_substitute(
-                            subject, replacement=pcre2_repl, count=0
+                        backend_result = (
+                            fast_substitute(subject, pcre2_repl)
+                            if fast_substitute is not None
+                            else backend_substitute(
+                                subject, replacement=pcre2_repl, count=0
+                            )
                         )
                     except Exception:
                         backend_result = NotImplemented
@@ -2002,7 +2014,7 @@ def subn(
         and type(repl) is type(string)
         and type(count) is int
         and 0 <= count <= 8
-        and (compiled._supports_global_substitute or count == 1)
+        and (getattr(compiled, "_supports_global_substitute", False) or count == 1)
         and compiled._is_c_pattern
         and (
             (type(repl) is str and "\\" not in repl and "$" not in repl)
@@ -2011,9 +2023,9 @@ def subn(
     ):
         fast = getattr(compiled._pattern, "_substitute_fast", None)
         if fast is not None:
-            if count == 0:
-                return fast(string, repl)
-            return fast(string, repl, count)
+            result = fast(string, repl) if count == 0 else fast(string, repl, count)
+            if result is not NotImplemented:
+                return result
     return compiled.subn(repl, string, count=count)
 
 
