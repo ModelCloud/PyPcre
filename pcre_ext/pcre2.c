@@ -4552,7 +4552,8 @@ Pattern_substitute(PatternObject *self,
                    PyObject *subject_obj,
                    PyObject *repl_obj,
                    Py_ssize_t count,
-                   int replacement_shape)
+                   int replacement_shape,
+                   int allow_replacement_fallback)
 {
     PyObject *result = NULL;
     PyObject *result_tuple = NULL;
@@ -4591,6 +4592,13 @@ Pattern_substitute(PatternObject *self,
         } else {
             repl_data = PyUnicode_AsUTF8AndSize(repl_obj, &repl_length);
             if (repl_data == NULL) {
+                if (allow_replacement_fallback &&
+                    PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) {
+                    /* Python can assemble replacement text containing lone
+                     * surrogates without passing it through PCRE2's UTF-8. */
+                    PyErr_Clear();
+                    Py_RETURN_NOTIMPLEMENTED;
+                }
                 goto error;
             }
         }
@@ -4945,7 +4953,8 @@ Pattern_substitute_method(PatternObject *self, PyObject *args, PyObject *kwargs)
         subject,
         replacement,
         count,
-        SUBSTITUTE_REPLACEMENT_GENERAL
+        SUBSTITUTE_REPLACEMENT_GENERAL,
+        0
     );
 }
 
@@ -5509,7 +5518,7 @@ Pattern_substitute_fast(PatternObject *self, PyObject *const *args, Py_ssize_t n
         }
     }
     return Pattern_substitute(
-        self, args[0], args[1], count, replacement_shape
+        self, args[0], args[1], count, replacement_shape, 1
     );
 }
 
@@ -5813,7 +5822,8 @@ Pattern_substitute_python_fast(PatternObject *self,
         args[0],
         replacement,
         count,
-        SUBSTITUTE_REPLACEMENT_SINGLE_REFERENCE
+        SUBSTITUTE_REPLACEMENT_SINGLE_REFERENCE,
+        1
     );
     Py_DECREF(replacement);
     return result;
