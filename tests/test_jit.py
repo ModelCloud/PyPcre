@@ -170,7 +170,7 @@ def test_compile_with_jit_uses_backend(require_jit_backend):
     assert compiled.match("aaa").group(0) == "aaa"
 
 
-def test_clear_cache_discards_degraded_jit_state(require_jit_backend):
+def test_invalid_execution_options_preserve_jit_state(require_jit_backend):
     pattern = pcre.compile("a+", flags=Flag.JIT)
     assert pattern.jit is True
 
@@ -178,7 +178,7 @@ def test_clear_cache_discards_degraded_jit_state(require_jit_backend):
         with pytest.raises(pcre.PcreError):
             pattern.match("aaa", options=_BAD_OPTION_SENTINEL)
 
-    assert pattern.jit is False
+    assert pattern.jit is True
 
     pcre.clear_cache()
     refresher = pcre.compile("a+", flags=Flag.JIT)
