@@ -240,7 +240,11 @@ numbers = pattern.findall(b"line 1\nline 22")
   `.string`, `.pos`, `.endpos`, `.lastindex`, `.lastgroup`, and `.regs`.
 - Flags are available through `pcre.Flag` and familiar aliases such as
   `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE`, `ASCII`, `UNICODE`, and
-  `NOFLAG`.
+  `NOFLAG`. PCRE2's multiline caret skips the empty line after a final
+  newline. Add `Flag.ALT_CIRCUMFLEX` to match that line as Python's
+  `re.MULTILINE` does. For example,
+  `pcre.sub("^", ">", "x\n", flags=pcre.M | pcre.Flag.ALT_CIRCUMFLEX)`
+  returns `">x\n>"`. The option also works with inline `(?m)`.
 - Errors are raised as `pcre.PcreError`; `error` and `PatternError` are kept as
   compatibility aliases.
 - Contiguous buffer-protocol subjects (`mmap.mmap`, `bytearray`, `array.array`,

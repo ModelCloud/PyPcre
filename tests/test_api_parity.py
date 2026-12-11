@@ -226,6 +226,20 @@ def empty_match_flags(request):
     return request.param
 
 
+@pytest.mark.parametrize("encode", [str, str.encode])
+def test_alt_circumflex_matches_empty_final_line(encode, empty_match_flags):
+    subject, replacement = encode("x\n"), encode(">")
+    for source, flags in [(encode("^"), Flag.MULTILINE), (encode("(?m)^"), Flag(0))]:
+        reference = re.compile(source, re.MULTILINE)
+        default = pcre.compile(source, flags | empty_match_flags)
+        opted_in = pcre.compile(source, flags | empty_match_flags | Flag.ALT_CIRCUMFLEX)
+
+        assert default.sub(replacement, subject) == encode(">x\n")
+        assert opted_in.sub(replacement, subject) == reference.sub(replacement, subject)
+        assert opted_in.split(subject) == reference.split(subject)
+        assert [m.span() for m in opted_in.finditer(subject)] == [(0, 0), (2, 2)]
+
+
 @pytest.mark.parametrize(
     ("pattern_text", "subject"),
     [
