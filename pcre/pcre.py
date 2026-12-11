@@ -20,6 +20,7 @@ from typing import Any, List
 
 import pcre_ext_c as _pcre2
 
+from . import cache as _cache
 from . import threads as _threads
 from ._stdlib_re import RE_TEMPLATE, RE_TEMPLATE_FLAG, RE_UNICODE_FLAG, _parser
 from .cache import (
@@ -121,17 +122,16 @@ _DEFAULT_COMPAT_REGEX = False
 # monkeypatch them directly.
 _DEFAULT_CONFIG: tuple[bool, bool] = (True, False)
 _DEFAULT_CONFIG_LOCK = RLock()
-_MODULE_CACHE_EPOCH_LOCK = RLock()
-_MODULE_CACHE_EPOCH = 0
+_THREAD_CACHE_DEFAULT_LOCK = RLock()
 _THREAD_CACHE_DEFAULT = get_thread_default()
 _DEFAULT_COMPILE_LOCAL = local()
 _LOCAL_CACHE_NAMES = ("cache", "flagged_cache")
 
 
 def _reset_wrapper_locks_after_fork() -> None:
-    global _DEFAULT_CONFIG_LOCK, _MODULE_CACHE_EPOCH_LOCK
+    global _DEFAULT_CONFIG_LOCK, _THREAD_CACHE_DEFAULT_LOCK
     _DEFAULT_CONFIG_LOCK = RLock()
-    _MODULE_CACHE_EPOCH_LOCK = RLock()
+    _THREAD_CACHE_DEFAULT_LOCK = RLock()
 
 
 if hasattr(os, "register_at_fork") and not globals().get("_WRAPPER_FORK_REGISTERED", False):
@@ -192,10 +192,6 @@ def _trim_local_cache(cache: dict[Any, Any]) -> None:
 
 
 def _cache_configuration_changed() -> None:
-    global _MODULE_CACHE_EPOCH
-
-    with _MODULE_CACHE_EPOCH_LOCK:
-        _MODULE_CACHE_EPOCH += 1
     _synchronize_local_caches()
     for name in _LOCAL_CACHE_NAMES:
         _trim_local_cache(_local_cache(name))
@@ -213,7 +209,7 @@ def _cache_configuration_changed() -> None:
 def _thread_configuration_changed() -> None:
     global _THREAD_CACHE_DEFAULT
 
-    with _MODULE_CACHE_EPOCH_LOCK:
+    with _THREAD_CACHE_DEFAULT_LOCK:
         enabled = get_thread_default()
         if enabled == _THREAD_CACHE_DEFAULT:
             return
@@ -1413,7 +1409,7 @@ class Pattern:
         last_end = 0
 
         finditer = self.finditer
-        if (
+        use_snapshot = (
             callable_repl
             and original_subject is not subject
             and _RAW_FINDITER_SNAPSHOT is not None
@@ -1421,11 +1417,15 @@ class Pattern:
             and type(finditer) is MethodType
             and finditer.__self__ is self
             and finditer.__func__ is _CANONICAL_FINDITER
+        )
+        # The loop owns the iterator so a saved callback traceback cannot
+        # keep its native scratch allocation checked out after failure.
+        for match_obj in islice(
+            _RAW_FINDITER_SNAPSHOT(self._pattern, subject, original_subject, self)
+            if use_snapshot
+            else finditer(subject),
+            limit,
         ):
-            matches = _RAW_FINDITER_SNAPSHOT(self._pattern, subject, original_subject, self)
-        else:
-            matches = finditer(subject)
-        for match_obj in islice(matches, limit):
             start, end = match_obj.span()
             parts.append(
                 coerce_subject_slice(
@@ -1866,7 +1866,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
         hot is not None
         and pattern is hot[0]
         and no_flags
-        and hot[3] == _MODULE_CACHE_EPOCH
+        and hot[3] == _cache._CACHE_EPOCH
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
         and hot[4]._thread_mode is hot[5]
@@ -1874,7 +1874,7 @@ def _module_compile(pattern: Any, flags: FlagInput) -> Pattern:
     ):
         return hot[4]
     if no_flags and (type(pattern) is str or type(pattern) is bytes):
-        epoch = _MODULE_CACHE_EPOCH
+        epoch = _cache._CACHE_EPOCH
         config = _DEFAULT_CONFIG
         thread_default = get_thread_default()
         default_jit, default_compat = config
@@ -1915,7 +1915,7 @@ def _module_lookup(pattern: Any, string: Any, flags: FlagInput, method: int) -> 
         and hot is not None
         and pattern is hot[0]
         and no_flags
-        and hot[3] == _MODULE_CACHE_EPOCH
+        and hot[3] == _cache._CACHE_EPOCH
         and hot[1] is _DEFAULT_CONFIG
         and hot[2] is get_thread_default
         and hot[4]._thread_mode is hot[5]
@@ -2483,22 +2483,23 @@ def configure(*, jit: bool | None = None, compat_regex: bool | None = None) -> b
 
     global _DEFAULT_CONFIG, _DEFAULT_JIT, _DEFAULT_COMPAT_REGEX
 
+    if compat_regex is not None:
+        compat_regex = bool(compat_regex)
+    if jit is not None:
+        jit = bool(jit)
+
     with _DEFAULT_CONFIG_LOCK:
+        try:
+            if jit is None:
+                new_jit = bool(_pcre2.configure())
+            else:
+                new_jit = bool(_pcre2.configure(jit=jit))
+        except AttributeError:  # pragma: no cover - legacy backend without helper
+            new_jit = _DEFAULT_JIT if jit is None else jit
+
         if compat_regex is not None:
-            _DEFAULT_COMPAT_REGEX = bool(compat_regex)
-
-        if jit is None:
-            try:
-                _DEFAULT_JIT = bool(_pcre2.configure())
-            except AttributeError:  # pragma: no cover - legacy backend without helper
-                pass
-        else:
-            new_value = bool(jit)
-            try:
-                _DEFAULT_JIT = bool(_pcre2.configure(jit=new_value))
-            except AttributeError:  # pragma: no cover - legacy backend without helper
-                _DEFAULT_JIT = new_value
-
+            _DEFAULT_COMPAT_REGEX = compat_regex
+        _DEFAULT_JIT = new_jit
         config = (bool(_DEFAULT_JIT), bool(_DEFAULT_COMPAT_REGEX))
         if config != _DEFAULT_CONFIG:
             _DEFAULT_CONFIG = config

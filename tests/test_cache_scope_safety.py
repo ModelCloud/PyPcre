@@ -420,3 +420,43 @@ def test_configuration_queries_and_no_op_updates_keep_module_hot(monkeypatch) ->
     assert pcre.compile(source) is compiled
     assert pcre.configure(jit=config[0], compat_regex=config[1]) is config[0]
     assert pcre.compile(source) is compiled
+
+
+def test_failed_configuration_does_not_leave_unpublished_compatibility_state() -> None:
+    class InvalidBool:
+        def __bool__(self):
+            raise ValueError("invalid JIT setting")
+
+    original = pcre_mod._DEFAULT_CONFIG
+    try:
+        pcre.configure(compat_regex=False)
+        with pytest.raises(ValueError, match="invalid JIT setting"):
+            pcre.configure(jit=InvalidBool(), compat_regex=True)
+
+        pcre.configure()
+        with pytest.raises(pcre.error):
+            pcre.compile(r"\u0061")
+    finally:
+        pcre.configure(jit=original[0], compat_regex=original[1])
+
+
+@pytest.mark.parametrize("subject", ["123 456", bytearray(b"123 456")])
+def test_substitution_callback_traceback_does_not_keep_iterator_scratch(subject):
+    source = "[0-9]+" if isinstance(subject, str) else b"[0-9]+"
+    try:
+        pattern = pcre.compile(source, pcre.Flag.JIT)
+    except pcre.PcreErrorJitBadoption:
+        pytest.skip("requires JIT")
+
+    pcre_ext_c.clear_match_data_cache()
+    pcre_ext_c.clear_jit_stack_cache()
+
+    def reject(match):
+        assert match.string is subject
+        raise ValueError("callback failed")
+
+    with pytest.raises(ValueError, match="callback failed") as saved:
+        pattern.subn(reject, subject)
+    assert saved.value.__traceback__ is not None
+    assert pcre_ext_c.get_match_data_cache_count() == 1
+    assert pcre_ext_c.get_jit_stack_cache_count() == 1
