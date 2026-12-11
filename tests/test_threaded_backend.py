@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Contact: qubitium@modelcloud.ai, x.com/qubitium
 
+import mmap
 import os
 import threading
 import time
 import unittest
+from array import array
 from unittest import mock
 
 import pcre
@@ -59,6 +61,43 @@ class TestThreadedBackend(unittest.TestCase):
         pattern = pcre.compile(r"seq")
         with self.assertRaises(TypeError):
             pcre.parallel_map(pattern, [12345])
+
+    def test_parallel_map_accepts_contiguous_buffers_in_auto_mode(self):
+        pattern = pcre.compile(br"[a-z]+")
+        with mmap.mmap(-1, 3) as mapped:
+            mapped[:] = b"map"
+            subjects = [array("B", b"array"), mapped]
+            self.assertEqual(
+                pattern.parallel_map(subjects, method="findall"),
+                [[b"array"], [b"map"]],
+            )
+
+    def test_parallel_map_auto_threshold_uses_buffer_byte_length(self):
+        self._skip_if_thread_barred()
+        pcre.configure_threads(enabled=True, threshold=4)
+        data = array("H")
+        data.frombytes(b"word")
+        with memoryview(data) as view:
+            with mock.patch(
+                "pcre.pcre.ensure_thread_pool", wraps=thread_utils.ensure_thread_pool
+            ) as ensure_pool:
+                matches = pcre.parallel_map(br"\w+", [view, b"x"], method="findall")
+        ensure_pool.assert_called_once()
+        self.assertEqual(matches, [[b"word"], [b"x"]])
+
+    def test_parallel_map_diagnostic_explains_compile_time_threading_policy(self):
+        pcre.configure_threads(enabled=False)
+        pattern = pcre.compile("word")
+        pcre.configure_threads(enabled=True)
+        for execute in (
+            pattern.parallel_map,
+            lambda values: pcre.parallel_map(pattern, values),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "before compiling the pattern"):
+                execute(["word"])
+        self.assertEqual(
+            pcre.parallel_map("word", ["word"], method="findall"), [["word"]]
+        )
 
     def test_parallel_map_with_flag(self):
         subjects = ["alpha", "beta", "gamma"]

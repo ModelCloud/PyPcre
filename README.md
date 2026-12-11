@@ -438,7 +438,11 @@ the conversion without repeating the flag.
   can still take up to `n × match_limit` steps.
 - 🧵 `pcre.configure_threads()`, `pcre.configure_thread_pool()`,
   `shutdown_thread_pool()`, `Flag.THREADS`, and `Flag.NO_THREADS` are available
-  if you want to opt into or restrict threaded execution. A
+  to configure threaded execution.
+  `pcre.parallel_map(r"\w+", ["one", "two"], method="findall", flags=pcre.Flag.THREADS)`
+  returns `[["one"], ["two"]]`. Use `configure_threads(enabled=True)` before
+  compiling a pattern to enable automatic threading for it. The threshold
+  counts characters for text and bytes for buffer subjects. A
   `parallel_map(max_workers=...)` override applies to that call. Its worker
   count accepts integers and objects implementing `__index__`. PyPcre retains
   the default executor and at most one executor for a different override size.
