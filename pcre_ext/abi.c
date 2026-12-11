@@ -304,6 +304,32 @@ static int abi_compile_jit(pcre2_code *code)
            pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &size) == 0 && size > 0;
 }
 
+/* This is used only after a successful compile, so a NO_JIT token in the
+ * leading directive sequence was accepted by PCRE2 as a directive. */
+static int abi_disables_jit(const char *pattern, size_t length, uint32_t options)
+{
+    static const char directive[] = "(*NO_JIT)";
+    if (options & PCRE2_LITERAL) {
+        return 0;
+    }
+    if (length == PCRE2_ZERO_TERMINATED) {
+        length = strlen(pattern);
+    }
+    while (length >= sizeof(directive) - 1 && pattern[0] == '(' && pattern[1] == '*') {
+        if (memcmp(pattern, directive, sizeof(directive) - 1) == 0) {
+            return 1;
+        }
+        const char *end = memchr(pattern + 2, ')', length - 2);
+        if (end == NULL) {
+            break;
+        }
+        size_t width = (size_t)(end + 1 - pattern);
+        pattern += width;
+        length -= width;
+    }
+    return 0;
+}
+
 static pypcre_pattern *abi_compile(const char *pattern, size_t length,
                                    uint32_t options, char *errbuf,
                                    size_t errcap)
@@ -321,7 +347,10 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
         return NULL;
     }
     int jit_available = jit_host_available();
-    uint32_t compile_options = options | PCRE2_UTF | PCRE2_UCP;
+    uint32_t compile_options = options | PCRE2_UTF;
+    if ((compile_options & PCRE2_LITERAL) == 0) {
+        compile_options |= PCRE2_UCP;
+    }
     if (jit_available && jit_start_optimize_broken()) {
         compile_options |= PCRE2_NO_START_OPTIMIZE;
     }
@@ -338,7 +367,7 @@ static pypcre_pattern *abi_compile(const char *pattern, size_t length,
     }
     if (jit_available) {
         jit = abi_compile_jit(code);
-    } else {
+    } else if (!abi_disables_jit(pattern, length, options)) {
         jit_warn_unavailable();
     }
     handle = (pypcre_pattern *)calloc(1, sizeof(*handle));

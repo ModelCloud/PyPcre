@@ -218,6 +218,95 @@ def test_jit_capability_is_shared_and_warns_once():
     assert result.stderr.count("PyPcre warning: PCRE2 JIT is unavailable") == expected_warnings
 
 
+@pytest.mark.parametrize("literal", [False, True])
+def test_abi_no_jit_directive_does_not_consume_fallback_warning(
+    jit_backend_available, literal
+):
+    script = textwrap.dedent(rf"""
+        import ctypes
+        import os
+        import pcre_ext_c as raw
+        from test_abi import _api
+
+        api = _api()
+
+        def check(source, options, subject, span):
+            error = ctypes.create_string_buffer(256)
+            pattern = api.compile(source, len(source), options, error, len(error))
+            assert pattern, error.value
+            try:
+                offset = ctypes.c_size_t()
+                start = ctypes.c_size_t()
+                end = ctypes.c_size_t()
+                assert api.next_match(
+                    pattern, subject, len(subject), ctypes.byref(offset),
+                    ctypes.byref(start), ctypes.byref(end)
+                ) == 1
+                assert (start.value, end.value) == span
+            finally:
+                api.free(pattern)
+
+        check(b"(*UTF)(*LIMIT_MATCH=100)(*NO_JIT)[0-9]+", 0, b"record42", (6, 8))
+        os.write(2, b"ordinary native compile\n")
+        if {literal!r}:
+            check(b"(*NO_JIT)", raw.PCRE2_LITERAL, b"x (*NO_JIT)", (2, 11))
+        else:
+            check(b"[0-9]+", 0, b"record42", (6, 8))
+        check(b"[0-9]+", 0, b"record42", (6, 8))
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    before, after = result.stderr.split("ordinary native compile\n", 1)
+    warning = "PyPcre warning: PCRE2 JIT is unavailable"
+    assert warning not in before
+    assert after.count(warning) == int(not jit_backend_available)
+
+
+def test_abi_literal_compile_works_with_each_scan_method():
+    api = _api()
+    source = b"a+b"
+    error = ctypes.create_string_buffer(256)
+    pattern = api.compile(source, len(source), pcre_ext_c.PCRE2_LITERAL, error, len(error))
+    assert pattern, error.value
+    offset = ctypes.c_size_t()
+    start = ctypes.c_size_t()
+    end = ctypes.c_size_t()
+    subject = b"aaab a+b"
+    spans = []
+    callback_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t)
+
+    @callback_type
+    def visit(_context, left, right):
+        spans.append((left, right))
+        return 0
+
+    try:
+        assert api.next_match(
+            pattern, subject, len(subject), ctypes.byref(offset),
+            ctypes.byref(start), ctypes.byref(end)
+        ) == 1
+        assert (start.value, end.value) == (5, 8)
+        assert api.for_each_match(pattern, subject, len(subject), visit, None) == 0
+        assert spans == [(5, 8)]
+
+        iterator = api.iterator_create(pattern, subject, len(subject))
+        assert iterator
+        try:
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+            assert (start.value, end.value) == (5, 8)
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
+        finally:
+            api.iterator_free(iterator)
+    finally:
+        api.free(pattern)
+
+
 def test_abi_compiles_a_zero_length_pattern():
     api = _api()
     error = ctypes.create_string_buffer(256)

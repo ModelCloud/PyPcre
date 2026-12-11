@@ -31,7 +31,7 @@
 #define PYPCRE_ABI_VERSION 3
 #define PYPCRE_ABI_CAPSULE "pypcre._abi"
 
-/* PCRE2 option bits enabled by compile even when options is zero. */
+/* PCRE2 defaults for compile. Literal mode does not imply UCP. */
 #define PYPCRE_UTF 0x00080000u
 #define PYPCRE_UCP 0x00020000u
 
@@ -52,11 +52,12 @@ typedef struct {
     int version;
 
     /*
-     * Compile length bytes from a non-NULL UTF-8 pattern, with UTF and UCP
-     * enabled. A length of zero is valid. Returns one owned reference, or
-     * NULL on failure. When a diagnostic is available and errbuf is non-NULL
-     * with positive errcap, writes a NUL-terminated message. Initialize the
-     * optional buffer before calling if it will be read on every failure.
+     * Compile length bytes from a non-NULL UTF-8 pattern. UTF is enabled and
+     * UCP is implied unless PCRE2_LITERAL is supplied. A length of zero is
+     * valid. Returns one owned reference, or NULL on failure. When a diagnostic
+     * is available and errbuf is non-NULL with positive errcap, writes a
+     * NUL-terminated message. Initialize the optional buffer before calling if
+     * it will be read on every failure.
      */
     pypcre_pattern *(*compile)(const char *pattern, size_t length,
                                uint32_t options, char *errbuf, size_t errcap);
