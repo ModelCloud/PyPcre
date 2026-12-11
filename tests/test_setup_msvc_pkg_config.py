@@ -105,9 +105,57 @@ def test_extension_uses_distribution_version(setup_module):
 
     command = setup_module.PyPcreBuildExt(Distribution({"version": "1.2.3rc4"}))
     command.compiler = mock.Mock()
+    command.extensions = [setup_module.EXTENSION]
     with mock.patch.object(setup_module.build_ext, "build_extensions") as build:
         command.build_extensions()
 
     command.compiler.define_macro.assert_called_once_with("PYPCRE_VERSION", '"1.2.3rc4"')
     build.assert_called_once_with()
     assert "pyproject.toml" in setup_module.EXTENSION.depends
+
+
+
+def test_native_windows_retains_explicit_linker_options(monkeypatch, setup_module):
+    monkeypatch.setattr(setup_module, "is_windows_platform", lambda: True)
+    monkeypatch.setattr(setup_module, "is_wsl_environment", lambda: False)
+    monkeypatch.setattr(setup_module.os, "name", "nt")
+    monkeypatch.setenv("PYPCRE_LDFLAGS", "/DEBUG /INCREMENTAL:NO")
+    config = setup_module.collect_build_config()
+    assert config["extra_link_args"] == ["/DEBUG", "/INCREMENTAL:NO"]
+
+
+@pytest.mark.parametrize(
+    "target, expected", [("win32", "Win32"), ("win-amd64", "x64"), ("win-arm64", "ARM64")]
+)
+def test_explicit_visual_studio_generator_matches_python_target(
+    monkeypatch, tmp_path, target, expected
+):
+    destination = tmp_path / "pcre2-test"
+    (destination / ".git").mkdir(parents=True)
+    monkeypatch.setattr(setup_utils, "_PCRE_EXT_DIR", tmp_path)
+    monkeypatch.setattr(setup_utils, "_PCRE2_TAG", "pcre2-test")
+    monkeypatch.setattr(setup_utils, "_verify_pcre2_checkout", mock.Mock())
+    monkeypatch.setattr(setup_utils, "_clean_previous_build", mock.Mock())
+    monkeypatch.setattr(setup_utils, "_resolve_cmake_executable", lambda: "cmake")
+    monkeypatch.setattr(setup_utils, "_is_windows_platform", lambda: True)
+    monkeypatch.setattr(setup_utils, "_is_wsl_environment", lambda: False)
+    monkeypatch.setattr(setup_utils.sysconfig, "get_platform", lambda: target)
+    detector = mock.Mock(side_effect=AssertionError("explicit generator should win"))
+    monkeypatch.setattr(setup_utils, "_detect_vs_generator", detector)
+    monkeypatch.setenv("CMAKE_GENERATOR", "Visual Studio 18 2026")
+    monkeypatch.delenv("CMAKE_GENERATOR_PLATFORM", raising=False)
+    monkeypatch.setattr(setup_utils, "_LIBRARY_SEARCH_PATTERNS", ("*.lib",))
+
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        if command[:2] == ["cmake", "--build"]:
+            (destination / "pcre2-8.lib").touch()
+
+    monkeypatch.setattr(setup_utils.subprocess, "run", run)
+
+    setup_utils.prepare_pcre2_source()
+    configure = calls[1]
+    assert configure[configure.index("-G") + 1] == "Visual Studio 18 2026"
+    assert configure[configure.index("-A") + 1] == expected
+    detector.assert_not_called()

@@ -587,14 +587,16 @@ def _prepare_pcre2_source() -> tuple[list[str], list[str], list[str]]:
 
     destination = _get_pcre_ext_dir() / _get_repo_tag()
     sub_git_file = destination / ".git"  # on Windows , .git is a file containing "gitdir: <actual_git_dir>"
-    repo_already_present = destination.exists()
+    repo_already_present = sub_git_file.exists()
 
-    if destination.exists() and not sub_git_file.exists():
+    if destination.exists() and not repo_already_present and (
+        not destination.is_dir() or any(destination.iterdir())
+    ):
         raise RuntimeError(
             f"Existing directory {destination} is not a git checkout; remove or rename it before building"
         )
 
-    if not destination.exists():
+    if not repo_already_present:
         clone_command = [
             "git",
             "clone",
@@ -689,12 +691,14 @@ def _prepare_pcre2_source() -> tuple[list[str], list[str], list[str]]:
             ]
             # On Windows, force MSVC and the /MD runtime. Never let CMake pick MinGW.
             if _is_windows_platform():
-                vs_gen = os.environ.get("CMAKE_GENERATOR", _detect_vs_generator())
-                cmake_args += [
-                    "-G", vs_gen,
-                    "-A", "x64",
-                    "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL",
-                ]
+                vs_gen = os.environ.get("CMAKE_GENERATOR") or _detect_vs_generator()
+                cmake_args += ["-G", vs_gen, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL"]
+                if vs_gen.startswith("Visual Studio") and not env.get("CMAKE_GENERATOR_PLATFORM"):
+                    target = sysconfig.get_platform()
+                    architecture = {"win32": "Win32", "win-amd64": "x64", "win-arm64": "ARM64"}.get(target)
+                    if architecture is None:
+                        raise RuntimeError(f"Unsupported Windows Python build target: {target}")
+                    cmake_args += ["-A", architecture]
             else:
                 ninja = shutil.which("ninja")
                 if ninja:
