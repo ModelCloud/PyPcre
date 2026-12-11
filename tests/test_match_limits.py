@@ -150,3 +150,45 @@ def test_long_match_on_short_subject_does_not_block_gc():
     assert elapsed and elapsed[0] > 0.2, "match finished too quickly to measure"
     # Before the fix gc.collect() waited for the entire match.
     assert worst < baseline * 3 + elapsed[0] / 4, (worst, baseline, elapsed[0])
+
+
+@pytest.mark.parametrize("initial", [0, 100, 1])
+def test_finditer_keeps_limits_at_creation(initial):
+    pattern = pcre.compile(r"(日)", Flag.NO_JIT)
+    pcre.configure_match_limits(depth_limit=initial)
+    iterator = pattern.finditer("日本")
+    pcre.configure_match_limits(depth_limit=100 if initial == 1 else 1)
+
+    if initial == 1:
+        with pytest.raises(pcre.PcreErrorDepthlimit):
+            next(iterator)
+    else:
+        assert next(iterator).group() == "日"
+
+
+@pytest.fixture(params=[Flag.NO_JIT, Flag.JIT], ids=["interpreted", "jit"])
+def replay_engine(request):
+    if request.param == Flag.JIT:
+        request.getfixturevalue("require_jit_backend")
+    return request.param
+
+
+@pytest.mark.parametrize("method", ["search", "match", "fullmatch", "finditer"])
+def test_match_metadata_keeps_original_limits(replay_engine, method):
+    pattern = pcre.compile(r"(?P<outer>(?P<inner>日)本)", replay_engine)
+    match = getattr(pattern, method)("日本")
+    if method == "finditer":
+        match = next(match)
+
+    pcre.configure_match_limits(match_limit=1, depth_limit=1)
+
+    assert match.groups() == ("日本", "日")
+    assert (match.lastindex, match.lastgroup) == (1, "outer")
+
+
+def test_completed_jit_matches_do_not_replay_with_interpreter_only_limits(require_jit_backend):
+    pcre.configure_match_limits(depth_limit=1)
+    pattern = pcre.compile(r"(?P<outer>(?P<inner>日)本)", Flag.JIT)
+
+    assert pattern.search("日本").lastgroup == "outer"
+    assert next(pattern.finditer("日本")).lastgroup == "outer"

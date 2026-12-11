@@ -192,26 +192,43 @@ match_limits_initialize_defaults(void)
     }
 }
 
-static inline int
-match_limits_custom(void)
+static inline MatchLimits
+match_limits_read(void)
 {
-    return (MATCH_LIMIT_LOAD(match_limit_setting) |
-            MATCH_LIMIT_LOAD(depth_limit_setting) |
-            MATCH_LIMIT_LOAD(heap_limit_setting)) != 0;
+    return (MatchLimits){
+        MATCH_LIMIT_LOAD(match_limit_setting),
+        MATCH_LIMIT_LOAD(depth_limit_setting),
+        MATCH_LIMIT_LOAD(heap_limit_setting)
+    };
+}
+
+static inline int
+match_limits_custom(MatchLimits limits)
+{
+    return (limits.match_limit | limits.depth_limit | limits.heap_limit) != 0;
 }
 
 static inline void
-match_limits_apply(pcre2_match_context *context)
+match_limits_apply(pcre2_match_context *context, MatchLimits limits)
 {
     if (context == NULL) {
         return;
     }
-    uint32_t match_limit = MATCH_LIMIT_LOAD(match_limit_setting);
-    uint32_t depth_limit = MATCH_LIMIT_LOAD(depth_limit_setting);
-    uint32_t heap_limit = MATCH_LIMIT_LOAD(heap_limit_setting);
-    (void)pcre2_set_match_limit(context, match_limit ? match_limit : match_limit_build_default);
-    (void)pcre2_set_depth_limit(context, depth_limit ? depth_limit : depth_limit_build_default);
-    (void)pcre2_set_heap_limit(context, heap_limit ? heap_limit : heap_limit_build_default);
+    (void)pcre2_set_match_limit(context, limits.match_limit ? limits.match_limit : match_limit_build_default);
+    (void)pcre2_set_depth_limit(context, limits.depth_limit ? limits.depth_limit : depth_limit_build_default);
+    (void)pcre2_set_heap_limit(context, limits.heap_limit ? limits.heap_limit : heap_limit_build_default);
+}
+
+static inline MatchLimits
+match_limits_for_replay(MatchLimits limits, int used_jit)
+{
+    /* Depth and heap limits did not apply to a successful JIT match. Use
+     * the bounded PCRE2 defaults for those controls during replay. */
+    if (used_jit) {
+        limits.depth_limit = 0;
+        limits.heap_limit = 0;
+    }
+    return limits;
 }
 
 static inline pcre2_match_data *
@@ -265,7 +282,8 @@ pattern_match_data_release(PatternObject *pattern,
 static inline pcre2_match_context *
 pattern_match_context_acquire(PatternObject *pattern,
                               int use_offset_limit,
-                              int *from_pattern_cache)
+                              int *from_pattern_cache,
+                              MatchLimits limits)
 {
     *from_pattern_cache = 0;
 #if defined(PCRE_EXT_HAVE_ATOMICS)
@@ -276,14 +294,14 @@ pattern_match_context_acquire(PatternObject *pattern,
     );
     if (cached != NULL) {
         *from_pattern_cache = 1;
-        match_limits_apply(cached);
+        match_limits_apply(cached, limits);
         return cached;
     }
 #else
     (void)pattern;
 #endif
     pcre2_match_context *context = match_context_cache_acquire(use_offset_limit);
-    match_limits_apply(context);
+    match_limits_apply(context, limits);
     return context;
 }
 
@@ -1060,7 +1078,7 @@ match_replay_lastindex(MatchObject *self, int *lastindex_out)
         PyErr_NoMemory();
         return -1;
     }
-    match_limits_apply(match_context);
+    match_limits_apply(match_context, self->replay_limits);
 
     LastIndexReplayState state = {0, 0};
     int ctx_rc = pcre2_set_callout(
@@ -2344,6 +2362,7 @@ typedef struct {
     Py_ssize_t resolved_end_byte;
     int has_endpos;
     uint32_t base_options;
+    MatchLimits match_limits;
     int exhausted;
     pcre2_match_data *match_data;
     pcre2_match_context *match_context;
@@ -2382,6 +2401,7 @@ static MatchObject *create_match_object(PatternObject *pattern,
                                         uint32_t ovec_count,
                                         PCRE2_SIZE *ovector,
                                         uint32_t replay_options,
+                                        MatchLimits replay_limits,
                                         Py_ssize_t exec_start,
                                         Py_ssize_t exec_length,
                                         Py_ssize_t exec_offset_limit,
@@ -2687,7 +2707,7 @@ retry:
                 PyErr_NoMemory();
                 return NULL;
             }
-            match_limits_apply(self->match_context);
+            match_limits_apply(self->match_context, self->match_limits);
             if (self->jit_stack == NULL) {
                 self->jit_stack = jit_stack_cache_acquire(&self->jit_stack_limits);
                 if (self->jit_stack == NULL) {
@@ -2741,14 +2761,6 @@ retry:
         uint32_t interpreter_options = options;
         if (interpreter_no_jit) {
             interpreter_options |= PCRE2_NO_JIT;
-        }
-        if (self->match_context == NULL && match_limits_custom()) {
-            self->match_context = pcre2_match_context_create(NULL);
-            if (self->match_context == NULL) {
-                PyErr_NoMemory();
-                return NULL;
-            }
-            match_limits_apply(self->match_context);
         }
         PCRE2_CALL_MAYBE_RELEASE_GIL(pcre2_match(code,
                                                  (PCRE2_SPTR)buffer,
@@ -2812,6 +2824,7 @@ matched:
         (uint32_t)expected_pairs,
         ovector,
         options,
+        match_limits_for_replay(self->match_limits, use_jit),
         (Py_ssize_t)self->current_byte,
         (Py_ssize_t)exec_length,
         /* FindIter does not use PCRE2_USE_OFFSET_LIMIT. */
@@ -2950,6 +2963,7 @@ create_match_object(PatternObject *pattern,
                     uint32_t ovec_count,
                     PCRE2_SIZE *ovector,
                     uint32_t replay_options,
+                    MatchLimits replay_limits,
                     Py_ssize_t exec_start,
                     Py_ssize_t exec_length,
                     Py_ssize_t exec_offset_limit,
@@ -3011,6 +3025,7 @@ create_match_object(PatternObject *pattern,
     match->group_zero_start = group_zero_start;
     match->group_zero_end = group_zero_end;
     match->replay_options = replay_options;
+    match->replay_limits = replay_limits;
     match->exec_start = exec_start;
     match->exec_length = exec_length;
     match->exec_offset_limit = exec_offset_limit;
@@ -3258,14 +3273,15 @@ Pattern_create_finditer(PatternObject *pattern,
         pcre2_jit_stack_assign(match_context, NULL, jit_stack);
     }
 
-    if (match_context == NULL && match_limits_custom()) {
+    iter->match_limits = match_limits_read();
+    if (match_context == NULL && match_limits_custom(iter->match_limits)) {
         match_context = pcre2_match_context_create(NULL);
         if (match_context == NULL) {
             PyErr_NoMemory();
             goto error;
         }
     }
-    match_limits_apply(match_context);
+    match_limits_apply(match_context, iter->match_limits);
 
     iter->match_context = match_context;
     iter->jit_stack = jit_stack;
@@ -3737,11 +3753,13 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
     int use_offset_limit_option = 0;
 #endif
 
-    if (use_offset_limit_option || attempt_jit || match_limits_custom()) {
+    MatchLimits limits = match_limits_read();
+    if (use_offset_limit_option || attempt_jit || match_limits_custom(limits)) {
         match_context = pattern_match_context_acquire(
             self,
             use_offset_limit_option,
-            &match_context_from_pattern
+            &match_context_from_pattern,
+            limits
         );
         if (match_context == NULL) {
             pattern_match_data_release(self, match_data, match_data_from_pattern);
@@ -3936,6 +3954,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         (uint32_t)expected_pairs,
         ovector,
         match_options,
+        match_limits_for_replay(limits, jit_produced_result && !jit_endanchor_uncertain),
         byte_start,
         (Py_ssize_t)matched_exec_length,
         (Py_ssize_t)offset_limit,
@@ -4237,8 +4256,9 @@ Pattern_findall(PatternObject *self,
 #endif
     PCRE2_SIZE offset_limit = (PCRE2_SIZE)byte_end;
 
-    if (attempt_jit || use_offset_limit || match_limits_custom()) {
-        match_context = pattern_match_context_acquire(self, use_offset_limit, &match_context_from_pattern);
+    MatchLimits limits = match_limits_read();
+    if (attempt_jit || use_offset_limit || match_limits_custom(limits)) {
+        match_context = pattern_match_context_acquire(self, use_offset_limit, &match_context_from_pattern, limits);
         if (match_context == NULL) {
             PyErr_NoMemory();
             goto error;
@@ -4682,8 +4702,9 @@ Pattern_substitute(PatternObject *self,
     }
 
     int attempt_jit = use_direct_jit(self, self->fallback_match_options);
-    if (attempt_jit || count > 1 || match_limits_custom()) {
-        match_context = pattern_match_context_acquire(self, 0, &match_context_from_pattern);
+    MatchLimits limits = match_limits_read();
+    if (attempt_jit || count > 1 || match_limits_custom(limits)) {
+        match_context = pattern_match_context_acquire(self, 0, &match_context_from_pattern, limits);
         if (match_context == NULL) {
             PyErr_NoMemory();
             goto error;
@@ -5055,8 +5076,9 @@ Pattern_split(PatternObject *self,
 
     uint32_t options = self->fallback_match_options;
     int attempt_jit = use_direct_jit(self, options);
-    if (attempt_jit || match_limits_custom()) {
-        match_context = pattern_match_context_acquire(self, 0, &match_context_from_pattern);
+    MatchLimits limits = match_limits_read();
+    if (attempt_jit || match_limits_custom(limits)) {
+        match_context = pattern_match_context_acquire(self, 0, &match_context_from_pattern, limits);
         if (match_context == NULL) {
             PyErr_NoMemory();
             goto error;

@@ -77,6 +77,12 @@ typedef struct {
     int first_literal_caseless;
 } PatternObject;
 
+typedef struct {
+    uint32_t match_limit;
+    uint32_t depth_limit;
+    uint32_t heap_limit;
+} MatchLimits;
+
 /*
  * MatchObject is the single match carrier used by both the low-level C API and
  * the higher-level Python wrapper. `pattern` always points at the compiled C
@@ -101,6 +107,7 @@ typedef struct {
     Py_ssize_t group_zero_end;
     int subject_is_bytes;
     uint32_t replay_options;
+    MatchLimits replay_limits;
     /* Exact pcre2_match() call that produced this snapshot: start offset,
      * subject length and (when PCRE2_USE_OFFSET_LIMIT is set) offset limit.
      * lastindex/lastgroup replay must reproduce these, not re-derive them. */
