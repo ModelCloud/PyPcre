@@ -377,6 +377,16 @@ the conversion without repeating the flag.
   `parallel_map(max_workers=...)` override applies to that call.
   Forked children create their own executor on first use.
 
+## Native ABI iteration
+
+The C header in `pcre/include/pypcre_abi.h` exposes match iteration without
+holding the GIL. ABI v2 `for_each_match` works on a caller-owned subject that
+stays unchanged until the callback loop returns. ABI v3 adds `iterator_create`,
+`iterator_next`, and `iterator_free` for pull-based iteration. The iterator
+copies the subject, retains the pattern, and validates the snapshot once.
+A caller can release its subject and pattern after creating the iterator.
+Separate iterators can run concurrently.
+
 ## Documentation 📚
 
 - [`lastindex` replay and JIT stack fallback](docs/lastindex-and-jit-stack.md) —

@@ -54,6 +54,20 @@ class _Api(ctypes.Structure):
                 ctypes.c_void_p,
             ),
         ),
+        (
+            "iterator_create",
+            ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t
+            ),
+        ),
+        (
+            "iterator_next",
+            ctypes.CFUNCTYPE(
+                ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                ctypes.POINTER(ctypes.c_size_t),
+            ),
+        ),
+        ("iterator_free", ctypes.CFUNCTYPE(None, ctypes.c_void_p)),
     ]
 
 
@@ -73,7 +87,7 @@ def test_abi_capsule_is_present():
 @pytest.mark.parametrize("source", [rb"\p{L}+", rb"(*NO_JIT)\p{L}+"])
 def test_abi_compiles_and_matches(source):
     api = _api()
-    assert api.version == 2
+    assert api.version == 3
     error = ctypes.create_string_buffer(256)
     pattern = api.compile(source, len(source), 0, error, 256)
     assert pattern, error.value
@@ -265,3 +279,56 @@ def test_abi_releases_oversized_match_storage():
         pool.submit(match_long_subject).result()
         after = pool.submit(used).result()
         assert after - before < 4 * 1024 * 1024
+
+
+
+@pytest.mark.parametrize("prefix", [b"", b"(*NO_JIT)"])
+def test_abi_pull_iterator_owns_pattern_and_subject(prefix):
+    api = _api()
+    pattern_bytes = prefix + rb"\p{L}+"
+    pattern = api.compile(pattern_bytes, len(pattern_bytes), 0, None, 0)
+    assert pattern
+    subject = ctypes.create_string_buffer("café β".encode("utf-8"))
+    iterator = api.iterator_create(pattern, subject, len(subject) - 1)
+    api.free(pattern)
+    assert iterator
+    try:
+        subject.value = b"x"
+        start = ctypes.c_size_t()
+        end = ctypes.c_size_t()
+        for expected in ((0, 5), (6, 8)):
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+            assert (start.value, end.value) == expected
+        for _ in range(2):
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
+    finally:
+        api.iterator_free(iterator)
+
+
+def test_abi_independent_pull_iterators_share_a_pattern():
+    from concurrent.futures import ThreadPoolExecutor
+
+    api = _api()
+    expression = rb"(*NO_JIT)\p{L}+"
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+
+    def scan(count):
+        subject = "é ".encode("utf-8") * count
+        iterator = api.iterator_create(pattern, subject, len(subject))
+        assert iterator
+        start = ctypes.c_size_t()
+        end = ctypes.c_size_t()
+        try:
+            for index in range(count):
+                assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 1
+                assert (start.value, end.value) == (index * 3, index * 3 + 2)
+            assert api.iterator_next(iterator, ctypes.byref(start), ctypes.byref(end)) == 0
+        finally:
+            api.iterator_free(iterator)
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(scan, range(100, 108)))
+    finally:
+        api.free(pattern)

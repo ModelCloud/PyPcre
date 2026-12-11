@@ -22,7 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PYPCRE_ABI_VERSION 2
+#define PYPCRE_ABI_VERSION 3
 #define PYPCRE_ABI_CAPSULE "pypcre._abi"
 
 /* Compile options understood by pypcre_compile. */
@@ -34,6 +34,7 @@ extern "C" {
 #endif
 
 typedef struct pypcre_pattern pypcre_pattern;
+typedef struct pypcre_match_iterator pypcre_match_iterator;
 
 /*
  * Called once per non-empty match.  Return non-zero to stop iteration.
@@ -60,7 +61,8 @@ typedef struct {
      * Returns 1 and fills start/end on a match, 0 at end of subject, -1 on a
      * PCRE2 error.  On success `*offset` is advanced past the match.
      * Interpreted matching validates the subject for each call. Use
-     * for_each_match to iterate an unchanged subject in one pass.
+     * for_each_match to iterate an unchanged subject in one pass, or the ABI
+     * v3 iterator to pull successive matches from an owned subject snapshot.
      */
     int (*next_match)(pypcre_pattern *pattern, const uint8_t *subject,
                       size_t length, size_t *offset, size_t *start,
@@ -78,6 +80,26 @@ typedef struct {
     int (*for_each_match)(pypcre_pattern *pattern, const uint8_t *subject,
                           size_t length, pypcre_match_callback callback,
                           void *context);
+
+    /*
+     * ABI v3: copy a subject and retain its compiled pattern. The caller
+     * may release the original subject and its pattern reference after this
+     * succeeds. Each iterator owns its match state. Concurrent access to
+     * the same iterator requires caller synchronization.
+     */
+    pypcre_match_iterator *(*iterator_create)(pypcre_pattern *pattern,
+                                               const uint8_t *subject,
+                                               size_t length);
+
+    /*
+     * Return 1 with the next non-empty span, 0 on exhaustion, or -1 on error.
+     * The snapshot is validated once. Exhaustion and errors are terminal.
+     */
+    int (*iterator_next)(pypcre_match_iterator *iterator,
+                          size_t *start, size_t *end);
+
+    /* Release the snapshot, match state, and the retained pattern. */
+    void (*iterator_free)(pypcre_match_iterator *iterator);
 } PyPcreApi;
 
 #ifdef __cplusplus
