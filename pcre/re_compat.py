@@ -228,11 +228,12 @@ def normalise_replacement(value: Any, *, is_bytes: bool) -> Any:
     if is_bytes:
         if isinstance(value, bytes):
             return value
-        if isinstance(value, memoryview) and not value.c_contiguous:
-            return value.tobytes()
-        if is_bytes_like(value):
-            return _pcre2._snapshot_buffer(value)
-        raise TypeError("replacement must be bytes-like when substituting on bytes")
+        try:
+            return prepare_binary_template(value)
+        except TypeError as exc:
+            raise TypeError(
+                "replacement must be bytes-like when substituting on bytes"
+            ) from exc
     if not isinstance(value, str):
         raise TypeError("replacement must be str when substituting on text")
     return value
@@ -353,9 +354,10 @@ def expand_match_template(match: Any, template: Any) -> Any:
     is_bytes = is_bytes_like(match.string)
     empty = b"" if is_bytes else ""
     if is_bytes:
-        if not is_bytes_like(template):
-            raise TypeError("template must be bytes-like for bytes matches")
-        template = prepare_binary_template(template)
+        try:
+            template = prepare_binary_template(template)
+        except TypeError as exc:
+            raise TypeError("template must be bytes-like for bytes matches") from exc
     else:
         if not isinstance(template, str):
             raise TypeError("template must be str for text matches")

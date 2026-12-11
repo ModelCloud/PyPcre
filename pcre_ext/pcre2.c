@@ -527,6 +527,29 @@ match_resolve_span(MatchObject *self,
     return 0;
 }
 
+static const char *
+pattern_group_name(PatternObject *pattern, Py_ssize_t number)
+{
+    uint32_t name_count = 0;
+    uint32_t entry_size = 0;
+    PCRE2_SPTR table = NULL;
+    if (pcre2_pattern_info(pattern->code, PCRE2_INFO_NAMECOUNT, &name_count) != 0 ||
+        pcre2_pattern_info(pattern->code, PCRE2_INFO_NAMEENTRYSIZE, &entry_size) != 0 ||
+        pcre2_pattern_info(pattern->code, PCRE2_INFO_NAMETABLE, &table) != 0 ||
+        table == NULL || entry_size < 3) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < name_count; ++i) {
+        PCRE2_SPTR entry = table + (size_t)i * entry_size;
+        Py_ssize_t candidate = (Py_ssize_t)((entry[0] << 8) | entry[1]);
+        if (candidate == number) {
+            const char *name = (const char *)(entry + 2);
+            return memchr(name, 0, (size_t)entry_size - 2) != NULL ? name : NULL;
+        }
+    }
+    return NULL;
+}
+
 static int
 resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
 {
@@ -542,86 +565,77 @@ resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
         *index = value;
         return 0;
     }
-    if (PyUnicode_Check(key)) {
-        /* The immutable map resolves unique names even when their capture
-           did not participate. A duplicate may need a subsequent entry. */
+
+    PyObject *mapping = self->pattern->groupindex;
+    PyObject *mapped = NULL;
+    int literal_name = 0;
+    if (PyDict_GET_SIZE(mapping) > 0) {
         if (PyUnicode_CheckExact(key)) {
-            PyObject *mapped = PyDict_GetItemWithError(self->pattern->groupindex, key);
-            if (mapped == NULL) {
-                if (!PyErr_Occurred()) {
-                    PyErr_Format(PyExc_IndexError, "no such group '%U'", key);
-                }
+            mapped = PyDict_GetItemWithError(mapping, key);
+            literal_name = mapped != NULL;
+        } else if (PyUnicode_Check(key)) {
+            /* Keep literal lookup available to unhashable str subclasses. */
+            PyObject *literal = PyUnicode_FromObject(key);
+            if (literal == NULL) {
                 return -1;
             }
-            Py_ssize_t candidate = PyLong_AsSsize_t(mapped);
-            if (candidate == -1 && PyErr_Occurred()) {
-                return -1;
-            }
-            if (!self->pattern->has_duplicate_names ||
-                (candidate >= 0 && (size_t)candidate < self->ovec_count &&
-                 self->ovector[(size_t)candidate * 2] >= 0 &&
-                 self->ovector[(size_t)candidate * 2 + 1] >= 0)) {
-                *index = candidate;
-                return 0;
-            }
+            mapped = PyDict_GetItemWithError(mapping, literal);
+            Py_DECREF(literal);
+            literal_name = mapped != NULL;
         }
-
-        Py_ssize_t key_length = 0;
-        const char *key_text = PyUnicode_AsUTF8AndSize(key, &key_length);
-        if (key_text == NULL) {
-            return -1;
+        if (mapped == NULL && !PyErr_Occurred() && !PyUnicode_CheckExact(key)) {
+            mapped = PyDict_GetItemWithError(mapping, key);
         }
-        uint32_t name_count = 0;
-        uint32_t entry_size = 0;
-        PCRE2_SPTR name_table = NULL;
-        if (pcre2_pattern_info(self->pattern->code, PCRE2_INFO_NAMECOUNT, &name_count) != 0 ||
-            pcre2_pattern_info(self->pattern->code, PCRE2_INFO_NAMEENTRYSIZE, &entry_size) != 0 ||
-            pcre2_pattern_info(self->pattern->code, PCRE2_INFO_NAMETABLE, &name_table) != 0 ||
-            name_table == NULL || entry_size < 3) {
-            PyErr_Format(PyExc_IndexError, "no such group '%U'", key);
-            return -1;
-        }
-
-        Py_ssize_t first_match = -1;
-        size_t name_max = (size_t)entry_size - 2;
-        for (uint32_t i = 0; i < name_count; ++i) {
-            const unsigned char *entry = (const unsigned char *)(
-                name_table + (size_t)i * entry_size
-            );
-            const char *name = (const char *)(entry + 2);
-            size_t name_length = strnlen(name, name_max);
-            if ((Py_ssize_t)name_length != key_length ||
-                memcmp(name, key_text, name_length) != 0) {
-                continue;
-            }
-
-            Py_ssize_t candidate = (Py_ssize_t)((entry[0] << 8) | entry[1]);
-            if (first_match < 0) {
-                first_match = candidate;
-            }
-            if (candidate >= 0 && (size_t)candidate < self->ovec_count) {
-                Py_ssize_t start = self->ovector[(size_t)candidate * 2];
-                Py_ssize_t end = self->ovector[(size_t)candidate * 2 + 1];
-                if (start >= 0 && end >= 0) {
-                    *index = candidate;
-                    return 0;
-                }
+    }
+    if (mapped == NULL) {
+        if (!PyErr_Occurred()) {
+            if (PyUnicode_Check(key)) {
+                PyErr_Format(PyExc_IndexError, "no such group '%U'", key);
+            } else {
+                PyErr_SetString(PyExc_IndexError, "no such group");
             }
         }
-        if (first_match >= 0) {
-            *index = first_match;
-            return 0;
-        }
-        PyErr_Format(PyExc_IndexError, "no such group '%U'", key);
         return -1;
     }
-    /* re raises a hashing error for unhashable name selectors only when
-       the pattern actually has a group name dictionary. */
-    if (PyDict_GET_SIZE(self->pattern->groupindex) > 0 && PyObject_Hash(key) == -1) {
+    *index = PyLong_AsSsize_t(mapped);
+    if (*index == -1 && PyErr_Occurred()) {
         return -1;
     }
-    PyErr_SetString(PyExc_IndexError, "no such group");
-    return -1;
+    if (!self->pattern->has_duplicate_names) {
+        return 0;
+    }
+
+    const char *name = literal_name
+        ? PyUnicode_AsUTF8(key)
+        : pattern_group_name(self->pattern, *index);
+    if (name == NULL) {
+        return PyErr_Occurred() ? -1 : 0;
+    }
+    PCRE2_SPTR first_entry = NULL;
+    PCRE2_SPTR last_entry = NULL;
+    int entry_size = pcre2_substring_nametable_scan(
+        self->pattern->code, (PCRE2_SPTR)name, &first_entry, &last_entry
+    );
+    if (entry_size < 3) {
+        return 0;
+    }
+
+    /* PCRE2 orders duplicate names by occurrence, which can differ from
+       capture number when branch reset groups are used. */
+    *index = (Py_ssize_t)((first_entry[0] << 8) | first_entry[1]);
+    for (PCRE2_SPTR entry = first_entry; ; entry += entry_size) {
+        Py_ssize_t candidate = (Py_ssize_t)((entry[0] << 8) | entry[1]);
+        if ((size_t)candidate < self->ovec_count &&
+            self->ovector[(size_t)candidate * 2] >= 0 &&
+            self->ovector[(size_t)candidate * 2 + 1] >= 0) {
+            *index = candidate;
+            break;
+        }
+        if (entry == last_entry) {
+            break;
+        }
+    }
+    return 0;
 }
 
 static inline PyObject *

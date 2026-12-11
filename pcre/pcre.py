@@ -1295,11 +1295,12 @@ class Pattern:
 
         if not callable_repl:
             if subject_is_bytes:
-                if not is_bytes_like(repl):
+                try:
+                    template = prepare_binary_template(repl)
+                except TypeError as exc:
                     raise TypeError(
                         "replacement must be bytes-like when substituting on bytes"
-                    )
-                template = prepare_binary_template(repl)
+                    ) from exc
             else:
                 if not isinstance(repl, str):
                     raise TypeError("replacement must be str when substituting on text")
