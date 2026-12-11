@@ -114,10 +114,14 @@ def _mark_pool_worker() -> None:
     _POOL_WORKER.active = True
 
 
+def _in_thread_pool_worker() -> bool:
+    return getattr(_POOL_WORKER, "active", False)
+
+
 def _shutdown_pool(pool: ThreadPoolExecutor, *, wait: bool = True) -> None:
     # Pool work can reconfigure or shut down the pool that is running it.
     # Let queued work finish without joining from any PyPcre worker thread.
-    pool.shutdown(wait=wait and not getattr(_POOL_WORKER, "active", False))
+    pool.shutdown(wait=wait and not _in_thread_pool_worker())
 
 
 def _pool_for_target_locked(
@@ -290,21 +294,24 @@ def configure_threads(
 
     global _THREAD_CONFIG, _THREADS_DEFAULT, _THREAD_AUTO_THRESHOLD
 
+    if threshold is not None:
+        try:
+            threshold = operator.index(threshold)
+        except TypeError as exc:
+            raise TypeError("threshold must be an int") from exc
+        if threshold < 0:
+            raise ValueError("threshold must be >= 0")
+
     with _THREAD_POOL_LOCK:
         new_enabled = _THREADS_DEFAULT if enabled is None else bool(enabled)
-        new_threshold = _THREAD_AUTO_THRESHOLD
-
-        if threshold is not None:
-            try:
-                new_threshold = int(threshold)
-            except (TypeError, ValueError) as exc:  # pragma: no cover - defensive
-                raise TypeError("threshold must be an int") from exc
-            if new_threshold < 0:
-                raise ValueError("threshold must be >= 0")
+        new_threshold = _THREAD_AUTO_THRESHOLD if threshold is None else threshold
+        config = (new_enabled, new_threshold)
+        if config == _THREAD_CONFIG:
+            return new_enabled
 
         _THREADS_DEFAULT = new_enabled
         _THREAD_AUTO_THRESHOLD = new_threshold
-        _THREAD_CONFIG = (new_enabled, new_threshold)
+        _THREAD_CONFIG = config
 
     _notify_thread_control()
     return new_enabled

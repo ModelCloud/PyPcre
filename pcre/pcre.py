@@ -61,6 +61,7 @@ from .re_compat import (
 )
 from .threads import (
     _determine_worker_count,
+    _in_thread_pool_worker,
     ensure_thread_pool,
     get_auto_threshold,
     get_thread_default,
@@ -111,6 +112,7 @@ _DEFAULT_CONFIG: tuple[bool, bool] = (True, False)
 _DEFAULT_CONFIG_LOCK = RLock()
 _MODULE_CACHE_EPOCH_LOCK = RLock()
 _MODULE_CACHE_EPOCH = 0
+_THREAD_CACHE_DEFAULT = get_thread_default()
 _DEFAULT_COMPILE_LOCAL = local()
 _LOCAL_CACHE_NAMES = ("cache", "flagged_cache")
 
@@ -186,8 +188,19 @@ def _cache_configuration_changed() -> None:
     _DEFAULT_COMPILE_LOCAL.effective_limit = get_effective_cache_limit()
 
 
+def _thread_configuration_changed() -> None:
+    global _THREAD_CACHE_DEFAULT
+
+    with _MODULE_CACHE_EPOCH_LOCK:
+        enabled = get_thread_default()
+        if enabled == _THREAD_CACHE_DEFAULT:
+            return
+        _THREAD_CACHE_DEFAULT = enabled
+    _cache_configuration_changed()
+
+
 register_cache_control(_cache_configuration_changed)
-register_thread_control(_cache_configuration_changed)
+register_thread_control(_thread_configuration_changed)
 
 
 def _can_attach_match(raw: Any) -> bool:
@@ -2117,14 +2130,6 @@ def _should_use_auto_threads(subjects: list[Any]) -> bool:
     return False
 
 
-# Marks threads that are currently executing a parallel_map chunk on the
-# shared pool.  A nested parallel_map on such a thread must not submit to the
-# same pool and block on the results: if every worker does that, all of them
-# wait for chunks that can only run on those same workers — a permanent
-# deadlock.  Nested calls run inline instead.
-_PARALLEL_TLS = local()
-
-
 def parallel_map(
     pattern: Any,
     subjects: Iterable[Any],
@@ -2167,7 +2172,9 @@ def parallel_map(
     if not materials:
         return []
 
-    if getattr(_PARALLEL_TLS, "in_worker", False):
+    # Queueing from a PyPcre worker could leave every worker waiting for
+    # nested work from the same pool. Execute the nested batch on this thread.
+    if _in_thread_pool_worker():
         return [
             bound_method(subject, pos=pos, endpos=endpos, options=options)
             for subject in materials
@@ -2270,21 +2277,17 @@ def parallel_map(
     chunk_size = (len(materials) + task_count - 1) // task_count
 
     def _run_chunk(start: int, stop: int) -> list[Any]:
-        _PARALLEL_TLS.in_worker = True
-        try:
-            if fast_method is not None:
-                if fast_method_takes_owner:
-                    return [
-                        fast_method(materials[index], pattern_obj)
-                        for index in range(start, stop)
-                    ]
-                return [fast_method(materials[index]) for index in range(start, stop)]
-            return [
-                bound_method(materials[index], pos=pos, endpos=endpos, options=options)
-                for index in range(start, stop)
-            ]
-        finally:
-            _PARALLEL_TLS.in_worker = False
+        if fast_method is not None:
+            if fast_method_takes_owner:
+                return [
+                    fast_method(materials[index], pattern_obj)
+                    for index in range(start, stop)
+                ]
+            return [fast_method(materials[index]) for index in range(start, stop)]
+        return [
+            bound_method(materials[index], pos=pos, endpos=endpos, options=options)
+            for index in range(start, stop)
+        ]
 
     def _make_task(start: int, stop: int) -> Any:
         return lambda: _run_chunk(start, stop)
