@@ -327,13 +327,23 @@ def _gen_lookaround(ctx: _GenCtx) -> str:
 def _gen_pattern(rng: random.Random, *, allow_pcre_only: bool, is_bytes: bool) -> str:
     ctx = _GenCtx(rng=rng, allow_pcre_only=allow_pcre_only, is_bytes=is_bytes)
     pattern, _nullable = _gen_seq(ctx, bounded_only=False, max_pieces=5)
+    inline_flags = ""
     if rng.random() < 0.20:
-        pattern = rng.choice(("(?i)", "(?m)", "(?s)", "(?im)", "(?s)(?i)")) + pattern
+        inline_flags = rng.choice(("(?i)", "(?m)", "(?s)", "(?im)", "(?s)(?i)"))
     if rng.random() < 0.12:
         pattern = rng.choice(("^", r"\A", r"\b")) + pattern
     if rng.random() < 0.12:
         pattern = pattern + rng.choice(("$", r"\b"))
-    return pattern
+    # Global flags have the same scope in re and PCRE2 before an anchor.
+    return inline_flags + pattern
+
+
+@pytest.mark.parametrize("is_bytes", [False, True])
+def test_generated_global_flags_precede_start_anchors(is_bytes: bool) -> None:
+    rng = random.Random(123)
+    for _ in range(128):
+        pattern = _gen_pattern(rng, allow_pcre_only=False, is_bytes=is_bytes)
+        assert re.match(r"^(?:\^|\\[Ab])\(\?[ims]+\)", pattern) is None
 
 
 def _gen_subject(rng: random.Random, pattern: str, *, is_bytes: bool, limit: int) -> str | bytes:
