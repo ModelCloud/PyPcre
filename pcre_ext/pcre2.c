@@ -49,6 +49,15 @@ static ATOMIC_VAR(int) jit_start_optimize_broken_state = ATOMIC_VAR_INIT(-1);
 static void detect_offset_limit_support(void);
 static int jit_anchor_fixup_needed(void);
 
+/* Explicit execution anchors require the standard entry point to backtrack
+ * and validate against the requested boundaries. Direct JIT ignores them. */
+static inline int
+use_direct_jit(PatternObject *pattern, uint32_t options)
+{
+    return !(options & (PCRE2_ANCHORED | PCRE2_ENDANCHORED | PCRE2_NO_JIT)) &&
+           pattern_jit_get(pattern);
+}
+
 static int
 coerce_uint32_argument(PyObject *value, const char *name, uint32_t *out)
 {
@@ -2609,7 +2618,7 @@ retry:
         }
     }
 
-    int use_jit = pattern_jit_get(self->pattern) && !self->retry_nonempty;
+    int use_jit = use_direct_jit(self->pattern, options) && !self->retry_nonempty;
     /* Set when the JIT stack was exhausted: the interpreter retry must pass
      * PCRE2_NO_JIT so pcre2_match() cannot re-enter the same JIT code. */
     int interpreter_no_jit = 0;
@@ -2641,7 +2650,7 @@ retry:
                                                      (PCRE2_SPTR)buffer,
                                                      exec_length,
                                                      (PCRE2_SIZE)self->current_byte,
-                                                     options,
+                                                     options | self->pattern->inline_match_options,
                                                      self->match_data,
                                                      self->match_context),
                                                    exec_length);
@@ -3139,7 +3148,7 @@ Pattern_create_finditer(PatternObject *pattern,
         goto error;
     }
 
-    int pattern_jit_enabled = pattern_jit_get(pattern);
+    int pattern_jit_enabled = use_direct_jit(pattern, options);
     int need_offset_limit = (has_endpos && resolved_end_byte != iter->subject_length_bytes);
     int use_offset_limit = need_offset_limit && offset_limit_option_enabled();
 
@@ -3589,7 +3598,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
     }
 
     int rc = 0;
-    int attempt_jit = pattern_jit_get(self);
+    int attempt_jit = use_direct_jit(self, options);
     /* pcre2_jit_match skips every UTF validity check that pcre2_match
      * performs.  For a partial range of a UTF bytes subject we deliberately
      * leave PCRE2_NO_UTF_CHECK unset so PCRE2 rejects mid-character
@@ -3689,7 +3698,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
                                                      (PCRE2_SPTR)buffer,
                                                      exec_length,
                                                      (PCRE2_SIZE)byte_start,
-                                                     match_options,
+                                                     match_options | self->inline_match_options,
                                                      match_data,
                                                      match_context),
                                                    exec_length);
@@ -3728,7 +3737,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
              * the linked library is non-compliant.
              */
             PCRE2_SIZE *jit_ovector = pcre2_get_ovector_pointer(match_data);
-            if (jit_ovector == NULL || jit_ovector[0] != (PCRE2_SIZE)byte_start) {
+            if (jit_ovector == NULL || pcre2_get_startchar(match_data) != (PCRE2_SIZE)byte_start) {
                 rc = PCRE2_ERROR_NOMATCH;
             } else if (mode == EXEC_MODE_FULLMATCH && jit_ovector[1] != offset_limit) {
                 jit_endanchor_uncertain = 1;
@@ -4108,7 +4117,7 @@ Pattern_findall(PatternObject *self,
         goto error;
     }
 
-    int attempt_jit = pattern_jit_get(self);
+    int attempt_jit = use_direct_jit(self, options);
     int need_offset_limit = (has_endpos && byte_end != subject_length_bytes);
 #if defined(PCRE2_USE_OFFSET_LIMIT)
     int use_offset_limit = need_offset_limit && offset_limit_option_enabled();
@@ -4232,7 +4241,7 @@ Pattern_findall(PatternObject *self,
                                                                  (PCRE2_SPTR)utf8_data,
                                                                  exec_length,
                                                                  (PCRE2_SIZE)current_byte,
-                                                                 current_options,
+                                                                 current_options | self->inline_match_options,
                                                                  match_data,
                                                                  match_context),
                                                  exec_length);
@@ -4242,7 +4251,7 @@ Pattern_findall(PatternObject *self,
                                      (PCRE2_SPTR)utf8_data,
                                      exec_length,
                                      (PCRE2_SIZE)current_byte,
-                                     current_options,
+                                     current_options | self->inline_match_options,
                                      match_data,
                                      match_context);
                 jit_guard_release();
@@ -4978,7 +4987,7 @@ Pattern_split(PatternObject *self,
                                                                  (PCRE2_SPTR)utf8_data,
                                                                  (PCRE2_SIZE)subject_length_bytes,
                                                                  (PCRE2_SIZE)current_byte,
-                                                                 current_options,
+                                                                 current_options | self->inline_match_options,
                                                                  match_data,
                                                                  match_context),
                                                  subject_length_bytes);
@@ -4988,7 +4997,7 @@ Pattern_split(PatternObject *self,
                                      (PCRE2_SPTR)utf8_data,
                                      (PCRE2_SIZE)subject_length_bytes,
                                      (PCRE2_SIZE)current_byte,
-                                     current_options,
+                                     current_options | self->inline_match_options,
                                      match_data,
                                      match_context);
                 jit_guard_release();
@@ -5879,6 +5888,30 @@ apply_leading_inline_options(const char *pattern, Py_ssize_t length, uint32_t op
     return options;
 }
 
+/* pcre2_match() merges these private pattern settings into its match flags.
+ * The direct JIT entry point expects its caller to supply them. */
+static uint32_t
+leading_match_options(const char *p, Py_ssize_t length)
+{
+    const char *end = p + length;
+    uint32_t options = 0;
+    while (end - p >= 3 && p[0] == '(' && p[1] == '*') {
+        const char *close = memchr(p + 2, ')', (size_t)(end - p - 2));
+        if (close == NULL) {
+            break;
+        }
+        size_t size = (size_t)(close - p);
+        if (size == sizeof("(*NOTEMPTY") - 1 && memcmp(p, "(*NOTEMPTY", size) == 0) {
+            options |= PCRE2_NOTEMPTY;
+        } else if (size == sizeof("(*NOTEMPTY_ATSTART") - 1 &&
+                   memcmp(p, "(*NOTEMPTY_ATSTART", size) == 0) {
+            options |= PCRE2_NOTEMPTY_ATSTART;
+        }
+        p = close + 1;
+    }
+    return options;
+}
+
 static PatternObject *
 Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explicit)
 {
@@ -6014,6 +6047,8 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
     pattern->pattern_bytes = pattern_bytes;
     pattern->pattern_is_bytes = is_bytes;
     pattern->original_compile_options = compile_options;
+    pattern->inline_match_options = (compile_options & PCRE2_LITERAL) ? 0 :
+        leading_match_options(PyBytes_AS_STRING(pattern_bytes), pattern_length);
     pattern->compile_options = compile_options;
     pattern_jit_set(pattern, 0);
     pattern->has_first_literal = 0;
