@@ -178,3 +178,22 @@ def test_rebuild_discards_the_previous_cmake_configuration(tmp_path, monkeypatch
 
     assert not build.exists()
     assert source_file.is_file()
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_missing_git_diagnostic_for_fresh_pinned_source(tmp_path, monkeypatch, windows):
+    monkeypatch.setenv("PYPCRE_BUILD_FROM_SOURCE", "0" if windows else "1")
+    monkeypatch.setattr(setup_utils, "_is_windows_platform", lambda: windows)
+    monkeypatch.setattr(setup_utils, "_is_wsl_environment", lambda: False)
+    monkeypatch.setattr(setup_utils, "_get_pcre_ext_dir", lambda: tmp_path)
+    monkeypatch.setattr(setup_utils, "_get_repo_tag", lambda: "pcre2-test")
+    monkeypatch.setattr(setup_utils, "_get_repo_url", lambda: "https://example.invalid/pcre2.git")
+
+    def missing_git(command, *, check):
+        assert command[:2] == ["git", "clone"]
+        assert check
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(setup_utils.subprocess, "run", missing_git)
+    with pytest.raises(RuntimeError, match=r"Install Git and make it available on PATH"):
+        setup_utils.prepare_pcre2_source()
