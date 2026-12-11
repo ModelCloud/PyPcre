@@ -8,6 +8,7 @@ import copy
 import gc
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -32,6 +33,60 @@ def test_match_unmatched_spans_and_atomic_protocols_match_re() -> None:
     assert match["optional"] is None
     assert copy.copy(match) is match
     assert copy.deepcopy(match) is match
+
+
+@pytest.mark.parametrize("copy_pattern", [copy.copy, copy.deepcopy])
+def test_pattern_copy_preserves_an_independent_threading_mode(copy_pattern) -> None:
+    class LocalPattern(pcre.Pattern):
+        __slots__ = ("settings",)
+
+    base = pcre.compile(r"(?P<word>[a-z]+)", pcre.Flag.NO_JIT)
+    original = LocalPattern(base._pattern)
+    original.settings = [original]
+    original.enable_threads()
+    duplicate = copy_pattern(original)
+
+    assert type(duplicate) is LocalPattern
+    assert duplicate is not original
+    assert duplicate._pattern is original._pattern
+    assert duplicate._thread_mode_lock is not original._thread_mode_lock
+    assert duplicate.thread_mode == original.thread_mode
+    assert duplicate.search("word").group("word") == "word"
+    if copy_pattern is copy.deepcopy:
+        assert duplicate.settings == [duplicate]
+    else:
+        assert duplicate.settings is original.settings
+    duplicate.disable_threads()
+    assert original.use_threads
+
+
+@pytest.mark.parametrize("as_bytes", [False, True])
+def test_pattern_and_match_repr_bound_long_pattern_source(as_bytes) -> None:
+    source = "(" + "abc_" * 2000 + ")"
+    subject = "abc_" * 2000
+    if as_bytes:
+        source, subject = source.encode(), subject.encode()
+    pattern = pcre.compile(source)
+    match = pattern.fullmatch(subject)
+    assert pattern.pattern == source
+    assert "span=(0, 8000)" in repr(match)
+    for value in (pattern, match):
+        rendered = repr(value)
+        assert "abc_" in rendered
+        assert "..." in rendered
+        assert len(rendered) < 300
+
+
+@pytest.mark.parametrize("pattern", ["(a)", "(?P<word>a)"])
+@pytest.mark.parametrize("key", [None, 1.5, b"word", [], {}])
+def test_capture_lookup_argument_errors_match_re(pattern, key) -> None:
+    expected = re.match(pattern, "a")
+    actual = pcre.match(pattern, "a")
+    for name in ("group", "__getitem__", "start", "end", "span"):
+        with pytest.raises((IndexError, TypeError)) as expected_error:
+            getattr(expected, name)(key)
+        with pytest.raises(type(expected_error.value)):
+            getattr(actual, name)(key)
 
 
 def test_match_repr_uses_character_offsets() -> None:

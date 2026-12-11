@@ -10,6 +10,7 @@ from __future__ import annotations
 import re as _std_re
 import warnings as _warnings
 from collections.abc import Iterable, Iterator, Mapping
+from copy import deepcopy
 from functools import lru_cache
 from itertools import islice
 from threading import RLock, local
@@ -520,6 +521,31 @@ class Pattern:
 
     def __repr__(self) -> str:  # pragma: no cover - delegated to C repr
         return repr(self._pattern)
+
+    def __copy__(self) -> Pattern:
+        return self._copy_pattern()
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Pattern:
+        return self._copy_pattern(memo)
+
+    def _copy_pattern(self, memo: dict[int, Any] | None = None) -> Pattern:
+        # Use the default slot and dictionary state so subclass fields are
+        # included. The native program can be shared, but the lock cannot.
+        _, _, (attributes, slots), *_ = object.__reduce_ex__(self, 4)
+        duplicate = object.__new__(type(self))
+        prior_lock = slots.pop("_thread_mode_lock")
+        duplicate._thread_mode_lock = RLock()
+        if memo is not None:
+            memo[id(self)] = duplicate
+            memo[id(prior_lock)] = duplicate._thread_mode_lock
+            if self._is_c_pattern:
+                memo[id(self._pattern)] = self._pattern
+            attributes, slots = deepcopy((attributes, slots), memo)
+        if attributes is not None:
+            duplicate.__dict__.update(attributes)
+        for name, value in slots.items():
+            setattr(duplicate, name, value)
+        return duplicate
 
     @property
     def pattern(self) -> Any:

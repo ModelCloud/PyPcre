@@ -359,6 +359,8 @@ print(pattern.findall(b"ab cd"))  # [b'ab', b'cd']
   `.pos`, `.endpos`, `.lastindex`, `.lastgroup`, `.regs`, and `.expand()` API.
   Capture accessors accept group names and numbers, including objects with
   `__index__`.
+  Shallow and deep copies of a compiled pattern share its native program
+  and preserve an independent threading policy.
 - Substitution helpers enforce the same type rules as the standard library
   `re` module: string patterns require string replacements, byte patterns
   require bytes-like replacements, and callable replacements receive the
