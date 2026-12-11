@@ -275,8 +275,9 @@ numbers = pattern.findall(b"line 1\nline 22")
   `memoryview`) are matched over their raw bytes, including multi-byte array
   elements. For matching directly against these buffers, `Match.string`
   returns the original subject and capture bytes remain stable.
-  Substitution callbacks can return `None` to delete a match or a contiguous
-  buffer to replace a bytes match. Match and find operations retain an
+  Substitution callbacks also see the original subject in `Match.string`.
+  They can return `None` to delete a match or a contiguous buffer to replace
+  a bytes match. Match and find operations retain an
   independent export of contiguous views backed by exact `bytes`. Other
   buffers are snapshotted before matching, including read-only views of
   mutable storage. Searching a 200 MB `mmap` therefore allocates a 200 MB copy

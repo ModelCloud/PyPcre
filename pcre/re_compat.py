@@ -31,11 +31,18 @@ _MAX_GROUPINDEX_CACHE_UNITS = 64 * 1024
 
 
 def prepare_subject(subject: Any) -> Any:
+    if isinstance(subject, (str, bytes)):
+        return subject
     if isinstance(subject, memoryview) and not subject.c_contiguous:
         return subject.tobytes()
-    if not isinstance(subject, (str, bytes)) and is_bytes_like(subject):
+    if isinstance(subject, (bytearray, memoryview)):
         return _pcre2._snapshot_buffer(subject)
-    return subject
+    try:
+        view = memoryview(subject)
+    except TypeError:
+        return subject
+    with view:
+        return _pcre2._snapshot_buffer(view)
 
 
 def is_bytes_like(value: Any) -> bool:

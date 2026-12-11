@@ -82,6 +82,7 @@ _RAW_MATCH_FAST = getattr(_C_PATTERN_TYPE, "_match_fast", None)
 _RAW_SEARCH_FAST = getattr(_C_PATTERN_TYPE, "_search_fast", None)
 _RAW_FULLMATCH_FAST = getattr(_C_PATTERN_TYPE, "_fullmatch_fast", None)
 _RAW_FINDITER_FAST = getattr(_C_PATTERN_TYPE, "_finditer_fast", None)
+_RAW_FINDITER_SNAPSHOT = getattr(_C_PATTERN_TYPE, "_finditer_snapshot", None)
 _RAW_FINDALL_FAST = getattr(_C_PATTERN_TYPE, "_findall_fast", None)
 _RAW_SPLIT_FAST = getattr(_C_PATTERN_TYPE, "_split_fast", None)
 _RAW_SPLIT_LITERAL_CAPTURE_FAST = getattr(
@@ -917,12 +918,13 @@ class Pattern:
         *,
         options: int = 0,
     ) -> List[Any]:
+        is_c_pattern = getattr(self, "_is_c_pattern", False)
         if type(subject) is memoryview and (
-            not self._is_c_pattern or not subject.c_contiguous
+            not is_c_pattern or not subject.c_contiguous
         ):
             subject = subject.tobytes()
         if (
-            self._is_c_pattern
+            is_c_pattern
             and type(self) is Pattern
             and type(pos) is int
             and pos == 0
@@ -949,7 +951,7 @@ class Pattern:
         if backend_findall is not None:
             compiled_end = -1 if endpos is None else resolve_endpos(subject, endpos)
             if (
-                self._is_c_pattern
+                is_c_pattern
                 and type(pos) is int
                 and pos == 0
                 and endpos is None
@@ -1297,6 +1299,7 @@ class Pattern:
                     return direct_result
 
         limit = normalise_count(count)
+        original_subject = subject
         subject = prepare_subject(subject)
         subject_is_bytes = is_bytes_like(subject)
         empty = b"" if subject_is_bytes else ""
@@ -1415,7 +1418,20 @@ class Pattern:
         substitutions = 0
         last_end = 0
 
-        for match_obj in islice(self.finditer(subject), limit):
+        finditer = self.finditer
+        if (
+            callable_repl
+            and original_subject is not subject
+            and _RAW_FINDITER_SNAPSHOT is not None
+            and type(self._pattern) is _C_PATTERN_TYPE
+            and type(finditer) is MethodType
+            and finditer.__self__ is self
+            and finditer.__func__ is _CANONICAL_FINDITER
+        ):
+            matches = _RAW_FINDITER_SNAPSHOT(self._pattern, subject, original_subject, self)
+        else:
+            matches = finditer(subject)
+        for match_obj in islice(matches, limit):
             start, end = match_obj.span()
             parts.append(
                 coerce_subject_slice(
@@ -1489,6 +1505,9 @@ class Pattern:
 
 # Keep stable references so optional C dispatch does not bypass runtime
 # instrumentation or tests that replace a public wrapper method.
+_CANONICAL_FINDITER = Pattern.finditer
+
+
 _PATTERN_METHODS_FOR_FAST = {
     name: getattr(Pattern, name) for name in ("match", "search", "fullmatch", "findall")
 }
