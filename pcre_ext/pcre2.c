@@ -610,6 +610,18 @@ extract_findall_group_from_offsets(const char *utf8_data,
                                       subject_is_ascii, start, end);
 }
 
+/* PCRE2 global matching advances over CRLF as a single newline after
+ * an anchored nonempty retry fails. A bounded subject may end at the CR. */
+static inline int
+global_crlf_at(PatternObject *pattern, const char *subject,
+               Py_ssize_t end, Py_ssize_t offset)
+{
+    return (pattern->newline == PCRE2_NEWLINE_CRLF ||
+            pattern->newline == PCRE2_NEWLINE_ANYCRLF ||
+            pattern->newline == PCRE2_NEWLINE_ANY) &&
+           end - offset >= 2 && subject[offset] == '\r' && subject[offset + 1] == '\n';
+}
+
 static inline Py_ssize_t
 advance_one_character(const char *utf8_data,
                       Py_ssize_t subject_length_bytes,
@@ -2813,11 +2825,16 @@ no_match:
             goto exhausted;
         }
 
-        if (self->subject_is_bytes) {
+        Py_ssize_t limit = self->has_endpos
+            ? self->resolved_end_byte : self->subject_length_bytes;
+        if (global_crlf_at(self->pattern, self->utf8_data, limit, self->current_byte)) {
+            self->current_byte += 2;
+            self->current_pos += 2;
+        } else if (self->subject_is_bytes) {
             int single_byte = (self->pattern->compile_options & PCRE2_UTF) == 0;
             self->current_byte = advance_one_character(
                 self->utf8_data,
-                self->subject_length_bytes,
+                limit,
                 self->current_byte,
                 single_byte
             );
@@ -2993,6 +3010,7 @@ Pattern_create_finditer(PatternObject *pattern,
                         uint32_t options,
                         PyObject *public_pattern)
 {
+    options |= pattern->fallback_match_options;
     FindIterObject *iter = PyObject_GC_New(FindIterObject, &FindIterType);
     if (iter == NULL) {
         return NULL;
@@ -3419,6 +3437,7 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
                 Py_ssize_t endpos, uint32_t options, execute_mode mode,
                 PyObject *public_pattern)
 {
+    options |= self->fallback_match_options;
     PyObject *utf8_owner = NULL;
     const char *buffer = NULL;
     Py_ssize_t subject_length_bytes = 0;
@@ -4035,6 +4054,7 @@ Pattern_findall(PatternObject *self,
                 Py_ssize_t endpos,
                 uint32_t options)
 {
+    options |= self->fallback_match_options;
     PyObject *result = NULL;
     pcre2_match_data *match_data = NULL;
     pcre2_match_context *match_context = NULL;
@@ -4416,14 +4436,13 @@ findall_no_match:
         int single_byte = subject_is_bytes
             ? (self->compile_options & PCRE2_UTF) == 0
             : subject_is_ascii;
-        current_byte = advance_one_character(utf8_data,
-                                             subject_length_bytes,
-                                             current_byte,
-                                             single_byte);
+        int crlf = global_crlf_at(self, utf8_data, byte_end, current_byte);
+        current_byte = crlf ? current_byte + 2 :
+            advance_one_character(utf8_data, byte_end, current_byte, single_byte);
         if (subject_is_bytes) {
             current_pos = current_byte;
         } else {
-            current_pos += 1;
+            current_pos += 1 + crlf;
         }
     }
 
@@ -4612,7 +4631,8 @@ Pattern_substitute(PatternObject *self,
         goto error;
     }
 
-    if (pattern_jit_get(self) || count > 1 || match_limits_custom()) {
+    int attempt_jit = use_direct_jit(self, self->fallback_match_options);
+    if (attempt_jit || count > 1 || match_limits_custom()) {
         match_context = pattern_match_context_acquire(self, 0, &match_context_from_pattern);
         if (match_context == NULL) {
             PyErr_NoMemory();
@@ -4635,7 +4655,7 @@ Pattern_substitute(PatternObject *self,
         substitute_callout_installed = 1;
     }
 
-    if (pattern_jit_get(self)) {
+    if (attempt_jit) {
         jit_stack = jit_stack_cache_acquire();
         if (jit_stack == NULL) {
             PyErr_NoMemory();
@@ -4645,7 +4665,8 @@ Pattern_substitute(PatternObject *self,
     }
 
     uint32_t sub_options = PCRE2_SUBSTITUTE_EXTENDED
-                         | PCRE2_SUBSTITUTE_UNSET_EMPTY;
+                         | PCRE2_SUBSTITUTE_UNSET_EMPTY
+                         | self->fallback_match_options;
     if (count <= 1) {
         sub_options |= PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
     }
@@ -4710,7 +4731,8 @@ Pattern_substitute(PatternObject *self,
      * code itself, not just on whether we assigned a jit stack. */
     size_t code_jit_size = 0;
     (void)pcre2_pattern_info(self->code, PCRE2_INFO_JITSIZE, &code_jit_size);
-    int guard_jit = (jit_stack != NULL) || code_jit_size != 0;
+    int guard_jit = !(sub_options & PCRE2_NO_JIT) &&
+                    (jit_stack != NULL || code_jit_size != 0);
 
     /* Bounded output grows by at most ten times the initial capacity:
      * four doublings plus one optional no-JIT retry. */
@@ -4979,7 +5001,8 @@ Pattern_split(PatternObject *self,
         goto error;
     }
 
-    int attempt_jit = pattern_jit_get(self);
+    uint32_t options = self->fallback_match_options;
+    int attempt_jit = use_direct_jit(self, options);
     if (attempt_jit || match_limits_custom()) {
         match_context = pattern_match_context_acquire(self, 0, &match_context_from_pattern);
         if (match_context == NULL) {
@@ -4996,7 +5019,6 @@ Pattern_split(PatternObject *self,
         pcre2_jit_stack_assign(match_context, NULL, jit_stack);
     }
 
-    uint32_t options = 0;
     if (!subject_is_bytes) {
         options |= PCRE2_NO_UTF_CHECK;
     }
@@ -5169,10 +5191,9 @@ split_no_match:
         int single_byte = subject_is_bytes
             ? (self->compile_options & PCRE2_UTF) == 0
             : subject_is_ascii;
-        current_byte = advance_one_character(utf8_data,
-                                             subject_length_bytes,
-                                             current_byte,
-                                             single_byte);
+        current_byte = global_crlf_at(self, utf8_data, subject_length_bytes, current_byte)
+            ? current_byte + 2
+            : advance_one_character(utf8_data, subject_length_bytes, current_byte, single_byte);
     }
 
     PyObject *tail = extract_value_from_offsets(subject_obj, utf8_data, subject_is_bytes,
@@ -5970,6 +5991,45 @@ leading_match_options(const char *p, Py_ssize_t length)
     return options;
 }
 
+/* Some PCRE2 JIT builds place the FIRSTLINE scan limit one code unit
+ * before the subject end in CRLF mode even when no newline is present. */
+static int
+jit_firstline_crlf_broken(void)
+{
+    static ATOMIC_VAR(int) result = ATOMIC_VAR_INIT(-1);
+    int cached = atomic_load_explicit(&result, memory_order_acquire);
+    if (cached != -1) {
+        return cached;
+    }
+
+    static const char probe[] = "(*CRLF)$";
+    int error_code;
+    PCRE2_SIZE error_offset;
+    pcre2_code *code = pcre2_compile((PCRE2_SPTR)probe, sizeof(probe) - 1,
+                                    PCRE2_FIRSTLINE, &error_code, &error_offset, NULL);
+    if (code == NULL) {
+        return 1;
+    }
+    pcre2_match_data *match_data = pcre2_match_data_create_from_pattern(code, NULL);
+    if (match_data == NULL) {
+        pcre2_code_free(code);
+        return 1;
+    }
+
+    jit_guard_acquire();
+    int rc = pcre2_jit_compile(code, PCRE2_JIT_COMPLETE);
+    if (rc == 0) {
+        rc = pcre2_jit_match(code, (PCRE2_SPTR)"a", 1, 0, 0, match_data, NULL);
+    }
+    jit_guard_release();
+    PCRE2_SIZE *span = pcre2_get_ovector_pointer(match_data);
+    int broken = rc < 1 || span[0] != 1 || span[1] != 1;
+    pcre2_match_data_free(match_data);
+    pcre2_code_free(code);
+    atomic_store_explicit(&result, broken, memory_order_release);
+    return broken;
+}
+
 static PatternObject *
 Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explicit)
 {
@@ -6110,6 +6170,12 @@ Pattern_create(PyObject *pattern_obj, uint32_t options, int jit, int jit_explici
     pattern->jit_start_optimize_disabled = start_optimize_workaround;
     pattern->inline_match_options = (compile_options & PCRE2_LITERAL) ? 0 :
         leading_match_options(PyBytes_AS_STRING(pattern_bytes), pattern_length);
+    pattern->newline = PCRE2_NEWLINE_LF;
+    (void)pcre2_pattern_info(code, PCRE2_INFO_NEWLINE, &pattern->newline);
+    pattern->fallback_match_options =
+        jit && (compile_options & PCRE2_FIRSTLINE) &&
+        pattern->newline == PCRE2_NEWLINE_CRLF && jit_firstline_crlf_broken()
+        ? PCRE2_NO_JIT : 0;
     pattern->compile_options = compile_options;
     pattern_jit_set(pattern, 0);
     pattern->has_first_literal = 0;

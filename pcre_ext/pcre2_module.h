@@ -51,6 +51,8 @@ typedef struct {
     uint32_t compile_options;
     uint32_t original_compile_options;
     uint32_t inline_match_options;
+    uint32_t fallback_match_options;
+    uint32_t newline;
     int jit_start_optimize_disabled;
     uint32_t capture_count;
     int pattern_is_bytes;

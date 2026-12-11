@@ -1026,8 +1026,14 @@ class Pattern:
                 )
             ]
 
-        # Empty patterns split at every code point/byte; avoid per-match overhead.
-        if limit is None and type(subject) in (str, bytes) and self.pattern in ("", b""):
+        # Minimal backends have no native progression rules to apply.
+        # Native splitting honors the configured newline convention.
+        if (
+            not self._is_c_pattern
+            and limit is None
+            and type(subject) in (str, bytes)
+            and self.pattern in ("", b"")
+        ):
             if type(subject) is bytes:
                 return (
                     [b""]
