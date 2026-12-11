@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import pytest
 
@@ -367,3 +367,23 @@ def test_delayed_probe_cannot_replace_published_cpu_topology(monkeypatch):
             release.set()
         assert delayed.result(timeout=5) == 8
     assert threads_mod._performance_cpu_total() == 8
+
+
+@_requires_thread_backend
+def test_partial_submission_cancels_previously_queued_tasks(monkeypatch):
+    first = Future()
+
+    def first_task():
+        return "first"
+
+    def fail_second_submission(executor, task):
+        if task is first_task:
+            return first
+        raise RuntimeError("submission failed")
+
+    monkeypatch.setattr(threads_mod.ThreadPoolExecutor, "submit", fail_second_submission)
+    with pytest.raises(RuntimeError, match="submission failed"):
+        threads_mod.submit_thread_pool_tasks(
+            [first_task, lambda: "second"], max_workers=1
+        )
+    assert first.cancelled()

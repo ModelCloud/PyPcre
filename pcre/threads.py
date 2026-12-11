@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Final
 from weakref import WeakSet
@@ -209,11 +209,18 @@ def _thread_pool_submission(
 
 def submit_thread_pool_tasks(
     tasks: list[Callable[[], object]], *, max_workers: int | None = None
-) -> tuple[list[object], int]:
+) -> tuple[list[Future[object]], int]:
     """Submit *tasks* atomically with respect to pool replacement."""
 
-    with _thread_pool_submission(max_workers) as (pool, workers):
-        futures = [pool.submit(task) for task in tasks]
+    futures: list[Future[object]] = []
+    try:
+        with _thread_pool_submission(max_workers) as (pool, workers):
+            for task in tasks:
+                futures.append(pool.submit(task))
+    except BaseException:
+        for future in futures:
+            future.cancel()
+        raise
     return futures, workers
 
 

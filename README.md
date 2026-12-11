@@ -495,6 +495,7 @@ the conversion without repeating the flag.
   Reapplying the same effective configuration keeps both executors warm. Calls
   from a PyPcre worker retire executors without waiting for queued work to finish.
   A nested map called from a PyPcre worker runs inline on that worker.
+  On a batch failure, pending chunks are canceled and running chunks finish.
   Tiny batches of built-in text or bytes and canonical lookups with one
   effective worker run inline, including lookups of supported buffer subjects.
   Tiny explicitly threaded batches of built-in strings, bytes, bytearrays, and
