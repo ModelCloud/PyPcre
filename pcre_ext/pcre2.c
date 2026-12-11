@@ -430,6 +430,12 @@ match_resolve_span(MatchObject *self,
         return 0;
     }
 
+    if (index == 0 && self->group_zero_start >= 0) {
+        *start_out = self->group_zero_start;
+        *end_out = self->group_zero_end;
+        return 0;
+    }
+
     const char *data = self->utf8_data;
     *start_out = utf8_offset_to_index(data, start);
     *end_out = utf8_offset_to_index(data, end);
@@ -2298,7 +2304,9 @@ static MatchObject *create_match_object(PatternObject *pattern,
                                         Py_ssize_t exec_start,
                                         Py_ssize_t exec_length,
                                         Py_ssize_t exec_offset_limit,
-                                        int exec_use_offset_limit);
+                                        int exec_use_offset_limit,
+                                        Py_ssize_t group_zero_start,
+                                        Py_ssize_t group_zero_end);
 
 
 static inline Py_ssize_t
@@ -2693,6 +2701,12 @@ matched:
     Py_ssize_t start_index = finditer_byte_to_index(self, start_byte);
     Py_ssize_t end_index = finditer_byte_to_index(self, end_byte);
 
+    /* UTF-mode text matches end at character boundaries, so the iterator's
+     * forward conversions are also the public span. In byte-mode text a match
+     * can split a code point, and the Match accessors keep their own semantics. */
+    int utf_text = !self->subject_is_bytes &&
+                   (self->pattern->compile_options & PCRE2_UTF) != 0;
+
     MatchObject *match = create_match_object(
         self->pattern,
         self->subject,
@@ -2708,7 +2722,9 @@ matched:
         (Py_ssize_t)exec_length,
         /* FindIter does not use PCRE2_USE_OFFSET_LIMIT. */
         0,
-        0);
+        0,
+        utf_text ? start_index : -1,
+        utf_text ? end_index : -1);
     if (match == NULL) {
         return NULL;
     }
@@ -2837,7 +2853,9 @@ create_match_object(PatternObject *pattern,
                     Py_ssize_t exec_start,
                     Py_ssize_t exec_length,
                     Py_ssize_t exec_offset_limit,
-                    int exec_use_offset_limit)
+                    int exec_use_offset_limit,
+                    Py_ssize_t group_zero_start,
+                    Py_ssize_t group_zero_end)
 {
     /*
      * Materialize a standalone match snapshot. The ovector is copied because
@@ -2890,6 +2908,8 @@ create_match_object(PatternObject *pattern,
     match->utf8_length = utf8_length;
     match->public_pos = pos;
     match->public_endpos = endpos;
+    match->group_zero_start = group_zero_start;
+    match->group_zero_end = group_zero_end;
     match->replay_options = replay_options;
     match->exec_start = exec_start;
     match->exec_length = exec_length;
@@ -3784,7 +3804,9 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         byte_start,
         (Py_ssize_t)matched_exec_length,
         (Py_ssize_t)offset_limit,
-        use_offset_limit_option);
+        use_offset_limit_option,
+        -1,
+        -1);
 
     pattern_match_context_release(
         self,
