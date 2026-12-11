@@ -262,7 +262,10 @@ Native consumers that need PCRE2-speed matching without the Python object
 layer can use the stable `pypcre._abi` capsule. It exposes compile, free,
 next-match, and capture-count operations that are safe to call with the GIL
 released; patterns are immutable and match state is per thread. The ABI uses
-the PCRE2 interpreter when JIT support or a JIT stack is unavailable.
+the PCRE2 interpreter when JIT support or a JIT stack is unavailable. PyPcre
+checks host JIT capability once per process, shares the result between the
+Python API and the C ABI, and logs one warning to stderr if the host check
+fails.
 
 ```c
 #include "pcre/include/pypcre_abi.h"

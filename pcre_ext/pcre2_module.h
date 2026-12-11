@@ -176,6 +176,7 @@ void pcre_free(void *ptr);
 const char *pcre_memory_allocator_name(void);
 
 /* JIT helpers */
+int jit_host_available(void);
 int jit_support_initialize(int force_serial_lock);
 void jit_support_teardown(void);
 void jit_guard_acquire(void);
