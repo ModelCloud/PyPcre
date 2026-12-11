@@ -185,3 +185,46 @@ def test_identical_config_retains_default_and_override_executors():
     finally:
         pcre.shutdown_thread_pool()
         pcre.configure_thread_pool(max_workers=original)
+
+
+@pytest.mark.skipif(not threads.threading_supported(), reason="requires a thread pool")
+def test_direct_executor_task_runs_nested_map_inline(monkeypatch):
+    original = threads.get_thread_pool_size()
+    workers = pcre.configure_thread_pool(max_workers=2)
+    try:
+        if workers < 2:
+            pytest.skip("requires at least two available pool workers")
+        executor = threads.ensure_thread_pool()
+        pattern = pcre.compile("a", pcre.Flag.THREADS)
+        subjects = ["a" * 8192] * 16
+
+        def unexpected_submission(*args, **kwargs):
+            raise AssertionError("a shared pool worker submitted a nested batch")
+
+        monkeypatch.setattr(core, "submit_thread_pool_tasks", unexpected_submission)
+        matches = executor.submit(pattern.parallel_map, subjects).result(timeout=5)
+        assert [match.group() for match in matches] == ["a"] * 16
+    finally:
+        pcre.shutdown_thread_pool()
+        pcre.configure_thread_pool(max_workers=original)
+
+
+def test_thread_configuration_query_and_threshold_change_preserve_warm_compile(monkeypatch):
+    pcre.clear_cache()
+    source = "warm-thread-configuration"
+    compiled = pcre.compile(source)
+    threshold = threads.get_auto_threshold()
+
+    def unexpected_lookup(*args, **kwargs):
+        raise AssertionError("unchanged thread policy invalidated the hot compile entry")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(core, "_cached_module_pattern", unexpected_lookup)
+        try:
+            assert pcre.configure_threads() is threads.get_thread_default()
+            assert pcre.compile(source) is compiled
+            pcre.configure_threads(threshold=threshold + 1)
+            assert threads.get_auto_threshold() == threshold + 1
+            assert pcre.compile(source) is compiled
+        finally:
+            pcre.configure_threads(threshold=threshold)

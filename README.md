@@ -450,12 +450,14 @@ the conversion without repeating the flag.
   `pcre.parallel_map(r"\w+", ["one", "two"], method="findall", flags=pcre.Flag.THREADS)`
   returns `[["one"], ["two"]]`. Use `configure_threads(enabled=True)` before
   compiling a pattern to enable automatic threading for it. The threshold
-  counts characters for text and bytes for buffer subjects. A
+  counts characters for text and bytes for buffer subjects. It accepts
+  nonnegative integers and objects implementing `__index__`. A
   `parallel_map(max_workers=...)` override applies to that call. Its worker
   count accepts integers and objects implementing `__index__`. PyPcre retains
   the default executor and at most one executor for a different override size.
   Reapplying the same effective configuration keeps both executors warm. Calls
   from a PyPcre worker retire executors without waiting for queued work to finish.
+  A nested map called from a PyPcre worker runs inline on that worker.
   Tiny batches of built-in text or bytes and canonical lookups with one
   effective worker run inline, including lookups of supported buffer subjects.
   Workers use the same literal `findall` specializations as single calls.

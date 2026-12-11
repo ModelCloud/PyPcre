@@ -258,3 +258,22 @@ def test_pool_submission_cannot_race_executor_replacement(
         threads_mod.shutdown_thread_pool(wait=True)
         threads_mod._THREAD_POOL = original_pool
         threads_mod._THREAD_POOL_WORKERS = original_workers
+
+
+@pytest.mark.parametrize("value", [0.9, float("inf"), "2048"])
+def test_thread_threshold_rejects_non_integer_values(value):
+    with pytest.raises(TypeError, match="threshold"):
+        threads_mod.configure_threads(threshold=value)
+
+
+def test_thread_threshold_accepts_integer_index():
+    class Index:
+        def __index__(self):
+            return 0
+
+    old = threads_mod.get_auto_threshold()
+    try:
+        threads_mod.configure_threads(threshold=Index())
+        assert threads_mod.get_auto_threshold() == 0
+    finally:
+        threads_mod.configure_threads(threshold=old)
