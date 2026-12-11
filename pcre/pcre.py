@@ -51,6 +51,7 @@ from .re_compat import (
     maybe_infer_group_count,
     normalise_count,
     normalise_replacement,
+    prepare_binary_template,
     prepare_subject,
     render_template,
     resolve_endpos,
@@ -1226,7 +1227,7 @@ class Pattern:
                     raise TypeError(
                         "replacement must be bytes-like when substituting on bytes"
                     )
-                template = bytes(repl)
+                template = prepare_binary_template(repl)
             else:
                 if not isinstance(repl, str):
                     raise TypeError("replacement must be str when substituting on text")

@@ -214,6 +214,16 @@ def normalise_replacement(value: Any, *, is_bytes: bool) -> Any:
     return value
 
 
+def prepare_binary_template(template: Any) -> bytes:
+    """Read the stored buffer without calling the exporter's __bytes__ hook."""
+    if isinstance(template, bytes):
+        return bytes.__bytes__(template)
+    with memoryview(template) as view:
+        if not view.c_contiguous:
+            return view.tobytes()
+        return _pcre2._snapshot_buffer(view)
+
+
 def join_parts(parts: List[Any], *, is_bytes: bool) -> Any:
     if is_bytes:
         normalised: List[bytes] = []
@@ -315,7 +325,7 @@ def expand_match_template(match: Any, template: Any) -> Any:
     if is_bytes:
         if not is_bytes_like(template):
             raise TypeError("template must be bytes-like for bytes matches")
-        template = bytes(template)
+        template = prepare_binary_template(template)
     else:
         if not isinstance(template, str):
             raise TypeError("template must be str for text matches")
