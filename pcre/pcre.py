@@ -1998,10 +1998,13 @@ def template(pattern, flags=0):
         "Use re.compile() instead.",
         DeprecationWarning,
     )
-    template_flags = (
-        RE_TEMPLATE if type(flags) is int and flags == 0 else flags | RE_TEMPLATE
-    )
-    return compile(pattern, template_flags)
+    if type(flags) is int and flags == 0:
+        return compile(pattern, RE_TEMPLATE)
+    if type(flags) in (int, Flag):
+        # re.TEMPLATE is a compatibility no-op, and its bit can overlap a
+        # different PCRE2 option when combined with native flags.
+        return compile(pattern, flags)
+    return compile(pattern, flags | RE_TEMPLATE)
 
 
 _PARALLEL_EXEC_METHODS = frozenset({"match", "search", "fullmatch", "findall"})

@@ -5,6 +5,7 @@ import warnings
 
 import pytest
 
+from pcre import Flag
 from pcre import pcre as pcre_module
 
 
@@ -21,6 +22,18 @@ def test_default_template_dispatch_passes_precomputed_flag(monkeypatch):
     with pytest.warns(DeprecationWarning, match="deprecated"):
         assert pcre_module.template("pattern") == "compiled"
     assert calls == [("pattern", sentinel)]
+
+
+@pytest.mark.parametrize("flags", [Flag.DOTALL, int(Flag.DOTALL), re.DOTALL])
+def test_template_keeps_flag_namespaces_on_runtimes_with_re_template(monkeypatch, flags):
+    stdlib_template = re.RegexFlag(1)
+    monkeypatch.setattr(pcre_module, "RE_TEMPLATE", stdlib_template)
+    monkeypatch.setattr(pcre_module, "RE_TEMPLATE_FLAG", int(stdlib_template))
+    expected = pcre_module.compile("a.b", flags)
+    with pytest.warns(DeprecationWarning, match="deprecated"):
+        compiled = pcre_module.template("a.b", flags)
+    assert compiled.flags == expected.flags
+    assert compiled.fullmatch("a\nb")[0] == "a\nb"
 
 
 def test_dynamic_template_flags_keep_original_or_dispatch(monkeypatch):
