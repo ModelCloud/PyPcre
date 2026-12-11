@@ -216,7 +216,16 @@ def test_zero_length_pattern_substitution():
     assert pcre.sub(r"", "-", "ab") == re.sub(r"", "-", "ab")
 
 
-@pytest.mark.parametrize("flags", [Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
+@pytest.fixture(params=[Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
+def empty_match_flags(request):
+    if request.param == Flag.JIT:
+        try:
+            pcre.compile("jit-capability-probe", Flag.JIT)
+        except pcre.PcreError:
+            pytest.skip("PCRE2 JIT support unavailable on this platform")
+    return request.param
+
+
 @pytest.mark.parametrize(
     ("pattern_text", "subject"),
     [
@@ -226,9 +235,9 @@ def test_zero_length_pattern_substitution():
         (br".*?", b"ab"),
     ],
 )
-def test_empty_match_iteration_matches_stdlib(pattern_text, subject, flags):
+def test_empty_match_iteration_matches_stdlib(pattern_text, subject, empty_match_flags):
     control = re.compile(pattern_text)
-    pattern = pcre.compile(pattern_text, flags=flags)
+    pattern = pcre.compile(pattern_text, flags=empty_match_flags)
 
     expected_matches = [(match.group(0), match.span()) for match in control.finditer(subject)]
     actual_matches = [(match.group(0), match.span()) for match in pattern.finditer(subject)]
@@ -237,10 +246,9 @@ def test_empty_match_iteration_matches_stdlib(pattern_text, subject, flags):
     assert pattern.split(subject) == control.split(subject)
 
 
-@pytest.mark.parametrize("flags", [Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
-def test_empty_match_at_endpos_matches_stdlib(flags):
+def test_empty_match_at_endpos_matches_stdlib(empty_match_flags):
     control = re.compile(r"")
-    pattern = pcre.compile(r"", flags=flags)
+    pattern = pcre.compile(r"", flags=empty_match_flags)
 
     for pos, endpos in [(0, 0), (0, 1), (1, 1), (1, 2)]:
         expected = [(match.group(0), match.span()) for match in control.finditer("ab", pos, endpos)]

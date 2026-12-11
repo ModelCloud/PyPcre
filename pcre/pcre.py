@@ -237,14 +237,15 @@ for _flag_value, _native_value in _STD_RE_FLAG_PAIRS:
     _STD_RE_FLAG_MASK |= _flag_value
 
 
-def _convert_regex_compat(pattern: str) -> str:
-    return _pcre2.translate_unicode_escapes(pattern)
-
-
-def _apply_regex_compat(pattern: Any, enabled: bool) -> Any:
+def _apply_regex_compat(pattern: Any, enabled: bool, flags: int = 0) -> Any:
     if not enabled or not isinstance(pattern, str):
         return pattern
-    return _convert_regex_compat(pattern)
+    options = flags & int(
+        Flag.EXTENDED | Flag.EXTENDED_MORE | Flag.LITERAL |
+        Flag.ALLOW_EMPTY_CLASS | Flag.ALT_EXTENDED_CLASS | Flag.ALT_VERBNAMES
+    )
+    options |= _apply_default_unicode_flags(pattern, flags) & _pcre2.PCRE2_UTF
+    return _pcre2.translate_unicode_escapes(pattern, options)
 
 
 def _apply_default_unicode_flags(pattern: Any, flags: int) -> int:
@@ -1480,7 +1481,7 @@ def _compile_flagged_builtin(
     limit = _DEFAULT_COMPILE_LOCAL.effective_limit
     compiled = cache.get(key) if limit else None
     if compiled is None:
-        adjusted_pattern = _apply_regex_compat(pattern, compat)
+        adjusted_pattern = _apply_regex_compat(pattern, compat, native_source_flags)
         effective_flags = _apply_default_unicode_flags(
             adjusted_pattern, native_source_flags
         )
@@ -1632,7 +1633,7 @@ def compile(pattern: Any, flags: FlagInput = 0) -> Pattern:
                 thread_mode,
             )
 
-    adjusted_pattern = _apply_regex_compat(pattern, compat_enabled)
+    adjusted_pattern = _apply_regex_compat(pattern, compat_enabled, resolved_flags_no_thread_markers)
     effective_flags = _apply_default_unicode_flags(
         adjusted_pattern, resolved_flags_no_thread_markers
     )

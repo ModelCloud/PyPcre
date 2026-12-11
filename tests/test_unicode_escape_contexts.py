@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 ModelCloud.ai
+# SPDX-License-Identifier: Apache-2.0
+
+import pytest
+
+import pcre
+import pcre_ext_c as raw
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected", "subject", "flags"),
+    [
+        (r"\Q\u0041\E\u0042", r"\Q\u0041\E\x{0042}", r"\u0041B", 0),
+        (r"\Q\U00110000", r"\Q\U00110000", r"\U00110000", 0),
+        (r"[\Q]\E\u0041]", r"[\Q]\E\x{0041}]", "A", 0),
+        (r"(?x)(*MARK:#\U00110000)\u0041", r"(?x)(*MARK:#\U00110000)\x{0041}", "A", 0),
+        (r'(?x)(?C"#)\U00110000")\u0041', r'(?x)(?C"#)\U00110000")\x{0041}', "A", 0),
+        (r"\#\u0041", r"\#\x{0041}", "#A", pcre.Flag.EXTENDED),
+        (r"[#\u0041]", r"[#\x{0041}]", "A", pcre.Flag.EXTENDED),
+        (r"[[:alpha:]#\u0041]", r"[[:alpha:]#\x{0041}]", "#", pcre.Flag.EXTENDED),
+        (r"(?x)[[:incomplete]\u0041[[:alpha:]]", r"(?x)[[:incomplete]\x{0041}[[:alpha:]]", "[AB", 0),
+        ("a # \\U00110000\n\\u0042", "a # \\U00110000\n\\x{0042}", "aB", pcre.Flag.EXTENDED),
+        ("(?x)a # \\U00110000\n\\u0042", "(?x)a # \\U00110000\n\\x{0042}", "aB", 0),
+        ("(?x:a # \\U00110000\n) #\\u0042", "(?x:a # \\U00110000\n) #\\x{0042}", "a #B", 0),
+        (r"(?x)a(?-x:#\u0042)#\U00110000", r"(?x)a(?-x:#\x{0042})#\U00110000", "a#B", 0),
+        ("(*CR)(?x)a # \\U00110000\r\\u0042", "(*CR)(?x)a # \\U00110000\r\\x{0042}", "aB", 0),
+    ],
+)
+def test_unicode_compatibility_translates_only_active_escapes(pattern, expected, subject, flags):
+    compiled = pcre.compile(pattern, flags | pcre.Flag.COMPAT_UNICODE_ESCAPE)
+    assert compiled.pattern == expected
+    assert compiled.fullmatch(subject)
+
+
+def test_unicode_escape_translator_preserves_literal_mode():
+    pattern = r"\U00110000"
+    assert raw.translate_unicode_escapes(pattern, raw.PCRE2_LITERAL) == pattern
