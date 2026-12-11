@@ -252,3 +252,47 @@ def test_match_data_cache_releases_large_interpreter_frames(scope: str) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def _measure_traced_peak(operation):
+    was_tracing = tracemalloc.is_tracing()
+    if not was_tracing:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        result = operation()
+        return result, tracemalloc.get_traced_memory()[1] - before
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+
+
+def test_search_keeps_bytes_backed_view_without_copying_the_subject():
+    payload = b"prefix:HEAD" + b"x" * (2 * 1024 * 1024)
+    view = memoryview(payload)[7:]
+    pattern = pcre.compile(rb"^HEAD", Flag.NO_JIT)
+    match, peak = _measure_traced_peak(lambda: pattern.search(view))
+    assert peak < len(payload) // 2
+    assert match.string is view
+    view.release()
+    assert match.group() == b"HEAD"
+    assert match.span() == (0, 4)
+
+
+def test_search_snapshots_a_readonly_view_of_mutable_data():
+    source = bytearray(b"prefix:HEAD")
+    view = memoryview(source)[7:].toreadonly()
+    match = pcre.compile(rb"^HEAD", Flag.NO_JIT).search(view)
+    source[7:] = b"TAIL"
+    assert match.string is view
+    assert match.group() == b"HEAD"
+
+
+def test_utf_bytes_search_validates_ascii_without_allocating_a_decoded_subject():
+    payload = b"HEAD" + b"x" * (2 * 1024 * 1024)
+    pattern = pcre.compile(rb"^HEAD", Flag.UTF | Flag.NO_JIT)
+    match, peak = _measure_traced_peak(lambda: pattern.search(payload))
+    assert match.group() == b"HEAD"
+    assert peak < len(payload) // 2
+    assert pattern.search("HEAD café 世".encode()).group() == b"HEAD"

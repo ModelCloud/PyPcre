@@ -8,6 +8,7 @@ import os
 import threading
 import time
 import unittest
+from concurrent.futures import Future
 from array import array
 from unittest import mock
 
@@ -199,6 +200,29 @@ class TestThreadedBackend(unittest.TestCase):
                 self.assertEqual(results, expected)
                 for row in results:
                     self.assertEqual(len({id(value) for value in row}), 1)
+
+    def test_parallel_map_distributes_clustered_long_subjects(self):
+        self._skip_if_thread_barred()
+        pattern = pcre.compile(r"\d+", Flag.THREADS | Flag.NO_JIT)
+        subjects = ["é " * 12000 + str(index) if index < 8 else str(index)
+                    for index in range(64)]
+        work_per_task = []
+
+        def record_tasks(tasks, *, max_workers):
+            futures = []
+            for task in tasks:
+                results = task()
+                work_per_task.append(sum(len(match.string) >= 24000 for match in results))
+                future = Future()
+                future.set_result(results)
+                futures.append(future)
+            return futures, max_workers
+
+        with mock.patch("pcre.pcre.submit_thread_pool_tasks", record_tasks):
+            matches = pattern.parallel_map(subjects, max_workers=4)
+        self.assertEqual([match.group() for match in matches], [str(i) for i in range(64)])
+        self.assertLessEqual(len(work_per_task), 8)
+        self.assertLessEqual(max(work_per_task), 2)
 
     def test_pattern_parallel_map(self):
         pattern = pcre.compile(r"\d+", Flag.THREADS)

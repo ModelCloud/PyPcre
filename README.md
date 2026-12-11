@@ -272,13 +272,13 @@ numbers = pattern.findall(b"line 1\nline 22")
 - Contiguous buffer-protocol subjects (`mmap.mmap`, `bytearray`, `array.array`,
   `memoryview`) are matched over their raw bytes, including multi-byte array
   elements. For matching directly against these buffers, `Match.string`
-  returns the original subject and capture values come from a snapshot.
+  returns the original subject and capture bytes remain stable.
   Substitution callbacks can return `None` to delete a match or a contiguous
-  buffer to replace a bytes match. Each call takes an immutable
-  snapshot of the buffer before matching, so concurrent writers (or another
-  process writing a shared mapping) cannot corrupt a match in progress. That
-  snapshot is a full copy: searching a 200 MB `mmap` allocates 200 MB per call.
-  For very large inputs, match over slices or chunks instead of the whole map.
+  buffer to replace a bytes match. Match and find operations retain an
+  independent export of contiguous views backed by exact `bytes`. Other
+  buffers are snapshotted before matching, including read-only views of
+  mutable storage. Searching a 200 MB `mmap` therefore allocates a 200 MB copy
+  per call. For very large mapped inputs, match over slices or chunks.
 
 ### Native C ABI 🧬
 
@@ -469,7 +469,8 @@ the conversion without repeating the flag.
   A nested map called from a PyPcre worker runs inline on that worker.
   Tiny batches of built-in text or bytes and canonical lookups with one
   effective worker run inline, including lookups of supported buffer subjects.
-  Workers use the same literal `findall` specializations as single calls.
+  Workers use the same literal `findall` specializations as single calls and
+  distribute heavily mixed document sizes across the batch's tasks.
   Forked children create their own executor on first use.
 
 ## Native ABI iteration

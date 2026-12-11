@@ -2155,6 +2155,35 @@ def _should_use_auto_threads(subjects: list[Any]) -> bool:
     return False
 
 
+def _parallel_chunk_ranges(
+    materials: list[Any], task_count: int, *, balance_by_length: bool
+) -> list[tuple[int, int]]:
+    count = len(materials)
+    chunk_size = (count + task_count - 1) // task_count
+    if balance_by_length and chunk_size > 1:
+        lengths = list(map(len, materials))
+        longest = max(lengths)
+        total = sum(lengths)
+        if longest >= 16384 and longest * count > 2 * total:
+            # Keep related rows contiguous while distributing long scans
+            # across the same bounded number of tasks.
+            target = max(longest, (total + task_count - 1) // task_count)
+            ranges = []
+            start = used = 0
+            for index, length in enumerate(lengths):
+                if used + length > target and len(ranges) < task_count - 1:
+                    ranges.append((start, index))
+                    start = index
+                    used = 0
+                used += length
+            ranges.append((start, count))
+            return ranges
+    return [
+        (start, min(start + chunk_size, count))
+        for start in range(0, count, chunk_size)
+    ]
+
+
 def parallel_map(
     pattern: Any,
     subjects: Iterable[Any],
@@ -2299,7 +2328,13 @@ def parallel_map(
     # concurrent configure_thread_pool() may replace the pool only after this
     # batch has been accepted by the executor.
     task_count = min(len(materials), worker_count * 2)
-    chunk_size = (len(materials) + task_count - 1) // task_count
+    ranges = _parallel_chunk_ranges(
+        materials,
+        task_count,
+        balance_by_length=(
+            native_text_lookup and type(pos) is int and pos == 0 and endpos is None
+        ),
+    )
 
     def _run_chunk(start: int, stop: int) -> list[Any]:
         if fast_method is not None:
@@ -2317,10 +2352,7 @@ def parallel_map(
     def _make_task(start: int, stop: int) -> Any:
         return lambda: _run_chunk(start, stop)
 
-    tasks = [
-        _make_task(start, min(start + chunk_size, len(materials)))
-        for start in range(0, len(materials), chunk_size)
-    ]
+    tasks = [_make_task(start, stop) for start, stop in ranges]
     futures, _ = submit_thread_pool_tasks(tasks, max_workers=max_workers)
     results: List[Any] = []
     for future in futures:

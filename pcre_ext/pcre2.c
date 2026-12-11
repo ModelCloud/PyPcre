@@ -3220,16 +3220,11 @@ Pattern_create_finditer(PatternObject *pattern,
             iter->utf8_data = utf8_data;
         }
     } else if (PyObject_CheckBuffer(subject_obj)) {
-        /* Buffer-protocol subjects (mmap.mmap, bytearray, array.array, ...)
-           are snapshotted into an immutable bytes object by
-           buffer_bytes_from_object(): matching straight from the exporter's
-           storage is unsafe because it can be mutated concurrently (another
-           thread, or a MAP_SHARED file written by another process), which
-           would invalidate the UTF-8 validation the match relies on. The
-           snapshot costs one copy of the subject per call. */
+        /* Keep an independent view of immutable bytes; snapshot other
+           buffers so concurrent mutation cannot invalidate the match. */
         const char *buf_data = NULL;
         Py_ssize_t buf_length = 0;
-        PyObject *buf_view = buffer_bytes_from_object(subject_obj, &buf_data, &buf_length);
+        PyObject *buf_view = subject_buffer_from_object(subject_obj, &buf_data, &buf_length);
         if (buf_view == NULL) {
             goto error;
         }
@@ -3619,16 +3614,11 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
             subject_length_bytes = utf8_length;
         }
     } else if (PyObject_CheckBuffer(subject_obj)) {
-        /* Buffer-protocol subjects (mmap.mmap, bytearray, array.array, ...)
-           are snapshotted into an immutable bytes object by
-           buffer_bytes_from_object(): matching straight from the exporter's
-           storage is unsafe because it can be mutated concurrently (another
-           thread, or a MAP_SHARED file written by another process), which
-           would invalidate the UTF-8 validation the match relies on. The
-           snapshot costs one copy of the subject per call. */
+        /* Keep an independent view of immutable bytes; snapshot other
+           buffers so concurrent mutation cannot invalidate the match. */
         const char *buf_data = NULL;
         Py_ssize_t buf_length = 0;
-        PyObject *buf_view = buffer_bytes_from_object(subject_obj, &buf_data, &buf_length);
+        PyObject *buf_view = subject_buffer_from_object(subject_obj, &buf_data, &buf_length);
         if (buf_view == NULL) {
             return NULL;
         }
@@ -4246,7 +4236,7 @@ Pattern_findall(PatternObject *self,
     } else if (PyObject_CheckBuffer(subject_obj)) {
         const char *buf_data = NULL;
         Py_ssize_t buf_length = 0;
-        PyObject *buf_view = buffer_bytes_from_object(subject_obj, &buf_data, &buf_length);
+        PyObject *buf_view = subject_buffer_from_object(subject_obj, &buf_data, &buf_length);
         if (buf_view == NULL) {
             goto error;
         }
