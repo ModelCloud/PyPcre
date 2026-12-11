@@ -54,6 +54,7 @@ from .re_compat import (
     prepare_subject,
     render_template,
     resolve_endpos,
+    validate_count_size,
 )
 from .threads import (
     _determine_worker_count,
@@ -938,7 +939,10 @@ class Pattern:
         ):
             # Python's explicit ``maxsplit=0`` means unlimited splitting for
             # ``Pattern.split`` (unlike ``str.split(sep, 0)``).
-            split_limit = -1 if maxsplit == 0 else (0 if maxsplit < 0 else maxsplit)
+            if maxsplit < 0:
+                validate_count_size(maxsplit)
+                return [subject]
+            split_limit = -1 if maxsplit == 0 else maxsplit
             return subject.split(self._literal_split, split_limit)
 
         literal_capture = self._literal_findall
@@ -993,7 +997,11 @@ class Pattern:
         subject = prepare_subject(subject)
         limit = normalise_count(maxsplit)
         if limit == 0:
-            subject_is_bytes = is_bytes_like(subject)
+            if not isinstance(subject, (str, bytes)):
+                raise TypeError("subject must be str or a bytes-like object")
+            subject_is_bytes = isinstance(subject, bytes)
+            if subject_is_bytes != isinstance(self.pattern, bytes):
+                raise TypeError("pattern and subject must both be text or both be bytes-like")
             return [
                 coerce_subject_slice(
                     subject, 0, len(subject), is_bytes=subject_is_bytes
@@ -1068,6 +1076,7 @@ class Pattern:
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
             if count < 0:
+                validate_count_size(count)
                 return subject
             return subject.replace(
                 literal_replace,
@@ -1129,6 +1138,7 @@ class Pattern:
             and ("$" not in repl if type(repl) is str else b"$" not in repl)
         ):
             literal_replace = self._literal_replace
+            validate_count_size(count)
             if count < 0:
                 return subject, 0
             width = len(literal_replace)
@@ -1190,10 +1200,10 @@ class Pattern:
                 if direct_result is not NotImplemented:
                     return direct_result
 
+        limit = normalise_count(count)
         subject = prepare_subject(subject)
         subject_is_bytes = is_bytes_like(subject)
         empty = b"" if subject_is_bytes else ""
-        limit = normalise_count(count)
 
         callable_repl = callable(repl)
         template = None
