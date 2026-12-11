@@ -389,6 +389,10 @@ the conversion without repeating the flag.
 
 ## Building 🏗️
 
+Release builds disable host-native compiler flags. Linux x86_64 release wheels
+target manylinux glibc 2.28 and include the pinned PCRE2 library. macOS wheels
+advertise the architecture slices present in the compiled extension.
+
 The extension links against an existing `libpcre2-8` installation. Install the development headers for your platform before building,
 for example `apt install libpcre2-dev` on Debian/Ubuntu, `dnf install pcre2-devel`
 on Fedora/RHEL derivatives, or `brew install pcre2` on macOS.

@@ -58,3 +58,34 @@ def test_filter_incompatible_multiarch_filters_pe32(monkeypatch, tmp_path):
     result = setup_utils.filter_incompatible_multiarch([str(pe64), str(pe32)])
 
     assert result == [str(pe64)]
+
+
+
+def test_macos_architecture_filter_checks_thin_libraries_and_archives(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("ARCHFLAGS", "-arch arm64")
+    wrong = tmp_path / "libpcre2-8.dylib"
+    wrong.write_bytes(struct.pack(">I", 0xCFFAEDFE))
+    archive = tmp_path / "libpcre2-8.a"
+    archive.write_bytes(b"!<arch>\n")
+    monkeypatch.setattr(
+        setup_utils, "_run_command",
+        lambda command: "x86_64" if command[-1] == str(wrong) else "arm64 x86_64",
+    )
+
+    assert setup_utils.filter_incompatible_multiarch([str(wrong), str(archive)]) == [
+        str(archive)
+    ]
+
+
+def test_release_flags_target_the_portable_cpu_baseline(monkeypatch):
+    monkeypatch.setenv("RELEASE_MODE", "1")
+    monkeypatch.delenv("PYPCRE_DISABLE_OPT_FLAGS", raising=False)
+    monkeypatch.delenv("PYPCRE_DISABLE_NATIVE_FLAGS", raising=False)
+    monkeypatch.setattr(setup_utils, "_is_windows_platform", lambda: False)
+    monkeypatch.setattr(setup_utils, "_compiler_supports_flag", lambda flag: True)
+    monkeypatch.setattr(setup_utils, "_get_test_compiler", lambda: None)
+    flags = []
+    setup_utils.augment_compile_flags(flags)
+    assert "-O3" in flags
+    assert all("native" not in flag for flag in flags)
