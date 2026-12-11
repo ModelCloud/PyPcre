@@ -95,8 +95,9 @@ typedef struct {
     /*
      * ABI v3: copy a subject and retain its compiled pattern. The caller
      * may release the original subject and its pattern reference after this
-     * succeeds. Each iterator owns its match state. Concurrent access to
-     * the same iterator requires caller synchronization.
+     * succeeds. Each iterator allocates private match state on the first
+     * pull. Concurrent access to the same iterator requires caller
+     * synchronization.
      */
     pypcre_match_iterator *(*iterator_create)(pypcre_pattern *pattern,
                                                const uint8_t *subject,
@@ -106,12 +107,13 @@ typedef struct {
      * Return 1 with the next non-empty span, 0 on exhaustion, or -1 on error.
      * Valid UTF-8 snapshots are validated once. A tolerant scan of invalid UTF
      * may need to revalidate portions of its input. Match errors and exhaustion
-     * are terminal and release the match state and retained pattern reference.
+     * are terminal and release the snapshot, match state, and retained
+     * pattern reference. Oversized match data is released between pulls.
      */
     int (*iterator_next)(pypcre_match_iterator *iterator,
                           size_t *start, size_t *end);
 
-    /* Free the handle and snapshot, and release any remaining match state. */
+    /* Free the handle and release any remaining owned resources. */
     void (*iterator_free)(pypcre_match_iterator *iterator);
 } PyPcreApi;
 
