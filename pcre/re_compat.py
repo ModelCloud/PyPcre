@@ -26,6 +26,8 @@ from .cache import (
 )
 
 _CRawMatch = _pcre2.Match
+_HAS_BUFFER_PROTOCOL = getattr(_pcre2, "_has_buffer_protocol", None)
+_SNAPSHOT_TEMPLATE = getattr(_pcre2, "_snapshot_template", None)
 _EXPAND_TEMPLATE_LOCAL = local()
 _MAX_GROUPINDEX_CACHE_UNITS = 64 * 1024
 
@@ -37,6 +39,8 @@ def prepare_subject(subject: Any) -> Any:
         return subject.tobytes()
     if isinstance(subject, (bytearray, memoryview)):
         return _pcre2._snapshot_buffer(subject)
+    if _HAS_BUFFER_PROTOCOL is not None:
+        return _pcre2._snapshot_buffer(subject) if _HAS_BUFFER_PROTOCOL(subject) else subject
     try:
         view = memoryview(subject)
     except TypeError:
@@ -50,6 +54,8 @@ def is_bytes_like(value: Any) -> bool:
         return True
     if isinstance(value, str):
         return False
+    if _HAS_BUFFER_PROTOCOL is not None:
+        return _HAS_BUFFER_PROTOCOL(value)
     # Covers other buffer-protocol objects (e.g. mmap.mmap) without copying
     # their contents; memoryview() just borrows the exporter's buffer.
     try:
@@ -253,6 +259,8 @@ def prepare_binary_template(template: Any) -> bytes:
     """Read the stored buffer without calling the exporter's __bytes__ hook."""
     if type(template) is bytes:
         return template
+    if _SNAPSHOT_TEMPLATE is not None:
+        return _SNAPSHOT_TEMPLATE(template)
     with memoryview(template) as view:
         if not view.c_contiguous:
             return view.tobytes()

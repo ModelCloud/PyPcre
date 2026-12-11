@@ -758,6 +758,131 @@ def test_binary_substitution_callbacks_preserve_subject_identity(kind, entry, me
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+@pytest.mark.parametrize(
+    "entry, method", [
+        ("module", "search"), ("pattern", "finditer"),
+        ("raw_module", "search"), ("raw_pattern", "finditer"),
+        ("parallel", "search"), ("module", "split"), ("pattern", "subn"),
+    ],
+)
+def test_simple_buffer_subject_export(entry, method, monkeypatch):
+    class Subject:
+        def __init__(self):
+            self.requests = []
+            self.released = 0
+
+        def __buffer__(self, flags):
+            self.requests.append(flags)
+            if flags != 0:
+                raise BufferError("this exporter supports simple bytes only")
+            return memoryview(b"aba")
+
+        def __release_buffer__(self, view):
+            self.released += 1
+
+    subject = Subject()
+    if entry == "parallel":
+        from pcre import pcre as core
+
+        monkeypatch.setattr(core, "get_auto_threshold", lambda: 1)
+        pattern = pcre.compile(b"b")
+        pattern.enable_auto_threads()
+        match, = pattern.parallel_map([subject])
+        assert match.string is subject and match.span() == (1, 2)
+        assert subject.requests == [0, 0]
+        assert subject.released == 2
+        return
+    if method == "split":
+        assert pcre.split(b"b", subject) == [b"a", b"a"]
+    elif method == "subn":
+        def replace(match):
+            assert match.string is subject
+            return b"_"
+        assert pcre.compile(b"b").subn(replace, subject) == (b"a_a", 1)
+    else:
+        entries = {
+            "module": lambda: pcre.search(b"b", subject),
+            "pattern": lambda: next(pcre.compile(b"b").finditer(subject)),
+            "raw_module": lambda: BACKEND.search(b"b", subject, jit=False),
+            "raw_pattern": lambda: next(BACKEND.compile(b"b", jit=False).finditer(subject)),
+        }
+        match = entries[entry]()
+        assert match.string is subject and match.span() == (1, 2)
+        assert match.group() == b"b"
+    assert subject.requests == [0]
+    assert subject.released == 1
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+def test_structured_buffer_subject_remains_supported():
+    class Subject:
+        def __init__(self):
+            self.released = 0
+
+        def __buffer__(self, flags):
+            if flags == 0:
+                raise BufferError("this exporter requires structured flags")
+            return memoryview(b"abc")
+
+        def __release_buffer__(self, view):
+            self.released += 1
+
+    subject = Subject()
+    assert pcre.search(b"b", subject).group() == b"b"
+    assert subject.released == 1
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+@pytest.mark.parametrize("operation", ["substitution", "callback", "expand"])
+def test_simple_buffer_replacement_export(operation):
+    class Replacement:
+        def __init__(self):
+            self.requests = []
+            self.released = 0
+
+        def __buffer__(self, flags):
+            self.requests.append(flags)
+            if flags != 0:
+                raise BufferError("this exporter supports simple bytes only")
+            return memoryview(b"_")
+
+        def __release_buffer__(self, view):
+            self.released += 1
+
+    replacement = Replacement()
+    pattern = pcre.compile(b"a")
+    if operation == "substitution":
+        assert pattern.sub(replacement, b"a") == b"_"
+    elif operation == "callback":
+        assert pcre.sub(b"a", lambda _: replacement, b"a") == b"_"
+    else:
+        assert pattern.search(b"a").expand(replacement) == b"_"
+    assert replacement.requests == [0]
+    assert replacement.released == 1
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
+def test_strided_replacement_uses_first_successful_export():
+    class Replacement:
+        def __init__(self):
+            self.exports = 0
+            self.released = 0
+
+        def __buffer__(self, flags):
+            if flags == 0:
+                raise BufferError("this exporter requires structured flags")
+            self.exports += 1
+            return memoryview(b"_!" if self.exports == 1 else b"?!")[::2]
+
+        def __release_buffer__(self, view):
+            self.released += 1
+
+    replacement = Replacement()
+    assert pcre.sub(b"a", replacement, b"a") == b"_"
+    assert replacement.exports == replacement.released == 1
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 688 buffer hook")
 @pytest.mark.parametrize("method", ["split", "sub", "subn"])
 def test_binary_subject_reads_one_export(method):
     class Subject:

@@ -43,20 +43,46 @@ popcountll(uint64_t value)
 }
 #endif
 
+static int
+acquire_buffer(PyObject *obj, Py_buffer *buffer)
+{
+    // Prefer a simple byte export. Some exporters require structured buffer
+    // flags even when the storage is contiguous.
+    if (PyObject_GetBuffer(obj, buffer, PyBUF_SIMPLE) < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_BufferError)) {
+            return -1;
+        }
+        PyErr_Clear();
+        if (PyObject_GetBuffer(obj, buffer, PyBUF_FULL_RO) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int
+acquire_contiguous_buffer(PyObject *obj, Py_buffer *buffer)
+{
+    if (acquire_buffer(obj, buffer) < 0) {
+        return -1;
+    }
+    if (!PyBuffer_IsContiguous(buffer, 'C')) {
+        PyBuffer_Release(buffer);
+        PyErr_SetString(PyExc_BufferError, "buffer must be C-contiguous");
+        return -1;
+    }
+    return 0;
+}
+
 static PyObject *
 prepare_buffer(PyObject *obj, const char **data_out, Py_ssize_t *length_out,
-               int borrow_immutable_view)
+               int borrow_immutable_view, int allow_strided)
 {
-    // Balance a direct buffer export instead of deriving another memoryview
-    // from a view that other threads may be matching at the same time.
+    // Balance a direct export without deriving a shared memoryview.
     Py_buffer buffer;
-    if (PyObject_GetBuffer(obj, &buffer, PyBUF_FULL_RO) < 0) {
-        return NULL;
-    }
-
-    if (!PyBuffer_IsContiguous(&buffer, 'C')) {
-        PyBuffer_Release(&buffer);
-        PyErr_SetString(PyExc_TypeError, "buffer must be C-contiguous");
+    int status = allow_strided ? acquire_buffer(obj, &buffer)
+                               : acquire_contiguous_buffer(obj, &buffer);
+    if (status < 0) {
         return NULL;
     }
 
@@ -79,7 +105,15 @@ prepare_buffer(PyObject *obj, const char **data_out, Py_ssize_t *length_out,
     // the original storage. Lock the exporter during the snapshot.
     PyObject *snapshot = NULL;
     Py_BEGIN_CRITICAL_SECTION(base);
-    snapshot = PyBytes_FromStringAndSize((const char *)buffer.buf, buffer.len);
+    if (allow_strided && !PyBuffer_IsContiguous(&buffer, 'C')) {
+        snapshot = PyBytes_FromStringAndSize(NULL, buffer.len);
+        if (snapshot != NULL &&
+            PyBuffer_ToContiguous(PyBytes_AS_STRING(snapshot), &buffer, buffer.len, 'C') < 0) {
+            Py_CLEAR(snapshot);
+        }
+    } else {
+        snapshot = PyBytes_FromStringAndSize((const char *)buffer.buf, buffer.len);
+    }
     Py_END_CRITICAL_SECTION();
     PyBuffer_Release(&buffer);
     if (snapshot == NULL) {
@@ -94,13 +128,21 @@ prepare_buffer(PyObject *obj, const char **data_out, Py_ssize_t *length_out,
 PyObject *
 buffer_bytes_from_object(PyObject *obj, const char **data_out, Py_ssize_t *length_out)
 {
-    return prepare_buffer(obj, data_out, length_out, 0);
+    return prepare_buffer(obj, data_out, length_out, 0, 0);
 }
 
 PyObject *
 subject_buffer_from_object(PyObject *obj, const char **data_out, Py_ssize_t *length_out)
 {
-    return prepare_buffer(obj, data_out, length_out, 1);
+    return prepare_buffer(obj, data_out, length_out, 1, 0);
+}
+
+PyObject *
+template_bytes_from_object(PyObject *obj)
+{
+    const char *data;
+    Py_ssize_t length;
+    return prepare_buffer(obj, &data, &length, 0, 1);
 }
 
 PyObject *

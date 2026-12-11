@@ -84,6 +84,7 @@ _RAW_SEARCH_FAST = getattr(_C_PATTERN_TYPE, "_search_fast", None)
 _RAW_FULLMATCH_FAST = getattr(_C_PATTERN_TYPE, "_fullmatch_fast", None)
 _RAW_FINDITER_FAST = getattr(_C_PATTERN_TYPE, "_finditer_fast", None)
 _RAW_FINDITER_SNAPSHOT = getattr(_C_PATTERN_TYPE, "_finditer_snapshot", None)
+_RAW_BUFFER_SIZE = getattr(_pcre2, "_buffer_size", None)
 _RAW_FINDALL_FAST = getattr(_C_PATTERN_TYPE, "_findall_fast", None)
 _RAW_SPLIT_FAST = getattr(_C_PATTERN_TYPE, "_split_fast", None)
 _RAW_SPLIT_LITERAL_CAPTURE_FAST = getattr(
@@ -2176,6 +2177,8 @@ def _subject_length(value: Any) -> int:
     if isinstance(value, memoryview):
         return value.nbytes
     try:
+        if _RAW_BUFFER_SIZE is not None:
+            return _RAW_BUFFER_SIZE(value)
         with memoryview(value) as view:
             return view.nbytes
     except TypeError as exc:
