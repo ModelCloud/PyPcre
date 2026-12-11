@@ -914,6 +914,34 @@ def test_literal_split_rejects_out_of_range_negative_limit():
         pcre.split("a", "abc", maxsplit=-(10**25))
 
 
+@pytest.mark.parametrize("source", ["x", "(x)", "(x)(y)", "[x]", "(?P<x>x)"])
+def test_negative_split_validates_unicode_subject_on_all_paths(source):
+    plain = "é!"
+    invalid = b"ab\x80".decode("ascii", errors="surrogateescape")
+    compiled = pcre.compile(source)
+    for split in (
+        lambda value: pcre.split(source, value, maxsplit=-1),
+        lambda value: compiled.split(value, maxsplit=-1),
+        lambda value: compiled._pattern.split(value, maxsplit=-1),
+    ):
+        assert split(plain) == [plain]
+        with pytest.raises(UnicodeEncodeError):
+            split(invalid)
+
+
+def test_negative_split_respects_utf_mode_for_binary_subjects():
+    source, flags = b"[x]", Flag.UTF
+    compiled = pcre.compile(source, flags)
+    for split in (
+        lambda value: pcre.split(source, value, maxsplit=-1, flags=flags),
+        lambda value: compiled.split(value, maxsplit=-1),
+        lambda value: compiled._pattern.split(value, maxsplit=-1),
+    ):
+        assert split("é".encode()) == ["é".encode()]
+        with pytest.raises(pcre.PcreError, match="valid UTF-8"):
+            split(b"\xff")
+
+
 @pytest.mark.parametrize("binary", [False, True])
 def test_general_templates_resolve_duplicate_group_names(binary):
     source = r"(?J:(?P<word>a)|(?P<word>b))"

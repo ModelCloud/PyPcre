@@ -1021,11 +1021,11 @@ class Pattern:
                 subject = prepare_subject(subject)
 
             if literal is not None and type(subject) is type(literal):
+                if type(subject) is str:
+                    _validate_literal_subject(subject)
                 if maxsplit < 0:
                     validate_count_size(maxsplit)
                     return [subject]
-                if type(subject) is str:
-                    _validate_literal_subject(subject)
                 # Zero means unlimited splits in Pattern.split.
                 return subject.split(literal, -1 if maxsplit == 0 else maxsplit)
 
@@ -1065,6 +1065,8 @@ class Pattern:
         subject = prepare_subject(subject)
         limit = normalise_count(maxsplit)
         if limit == 0:
+            if type(self._pattern) is _C_PATTERN_TYPE:
+                return self._pattern.split(subject, -1)
             if not isinstance(subject, (str, bytes)):
                 raise TypeError("subject must be str or a bytes-like object")
             subject_is_bytes = isinstance(subject, bytes)
@@ -1103,15 +1105,10 @@ class Pattern:
                 pass
 
         subject_is_bytes = is_bytes_like(subject)
-        empty = b"" if subject_is_bytes else ""
         parts: List[Any] = []
         last_end = 0
-        splits_done = 0
 
-        for match_obj in self.finditer(subject):
-            if limit is not None and splits_done >= limit:
-                break
-
+        for match_obj in islice(self.finditer(subject), limit):
             start, end = match_obj.span()
             parts.append(
                 coerce_subject_slice(
@@ -1119,17 +1116,12 @@ class Pattern:
                 )
             )
 
-            groups = match_obj.groups()
-            if groups:
-                for value in groups:
-                    parts.append(
-                        coerce_group_value(
-                            value, is_bytes=subject_is_bytes, empty=empty
-                        )
-                    )
+            for value in match_obj.groups():
+                parts.append(
+                    coerce_group_value(value, is_bytes=subject_is_bytes, empty=None)
+                )
 
             last_end = end
-            splits_done += 1
 
         parts.append(
             coerce_subject_slice(
