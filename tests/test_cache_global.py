@@ -193,7 +193,7 @@ def test_fork_child_can_configure_compile_and_clear_while_parent_owns_cache_lock
                     cache._CACHE_EPOCH_LOCK,
                     cache._CACHE_CONTROL_LOCK,
                     core._DEFAULT_CONFIG_LOCK,
-                    core._MODULE_CACHE_EPOCH_LOCK,
+                    core._THREAD_CACHE_DEFAULT_LOCK,
                 ):
                     locked.set()
                     assert release.wait(5)
@@ -303,3 +303,50 @@ def test_equal_effective_global_limits_keep_worker_cache_warm():
         )
     )
     assert result == {"same_wrapper": True}
+
+
+def test_published_zero_limit_invalidates_hot_lookup_before_cache_notification():
+    result = _run_global_cache_script(
+        textwrap.dedent(
+            """
+            import json
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Event
+            from unittest.mock import patch
+
+            import pcre
+            from pcre import cache
+
+            def lookup(source, entry):
+                if entry == "compile":
+                    return pcre.compile(source)
+                return pcre.search(source, source).re
+
+            def check(entry):
+                pcre.set_cache_limit(4)
+                source = "published-cache-limit"
+                warm = lookup(source, entry)
+                notified, finish = Event(), Event()
+                notify = cache._notify_cache_control
+
+                def pause():
+                    notified.set()
+                    assert finish.wait(5)
+                    notify()
+
+                with patch.object(cache, "_notify_cache_control", pause):
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        writer = executor.submit(pcre.set_cache_limit, 0)
+                        try:
+                            assert notified.wait(5)
+                            assert pcre.get_cache_limit() == 0
+                            return lookup(source, entry) is not warm
+                        finally:
+                            finish.set()
+                            writer.result(timeout=5)
+
+            print(json.dumps({"compile": check("compile"), "search": check("search")}))
+            """
+        )
+    )
+    assert result == {"compile": True, "search": True}

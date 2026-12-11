@@ -420,3 +420,21 @@ def test_configuration_queries_and_no_op_updates_keep_module_hot(monkeypatch) ->
     assert pcre.compile(source) is compiled
     assert pcre.configure(jit=config[0], compat_regex=config[1]) is config[0]
     assert pcre.compile(source) is compiled
+
+
+def test_failed_configuration_does_not_leave_unpublished_compatibility_state() -> None:
+    class InvalidBool:
+        def __bool__(self):
+            raise ValueError("invalid JIT setting")
+
+    original = pcre_mod._DEFAULT_CONFIG
+    try:
+        pcre.configure(compat_regex=False)
+        with pytest.raises(ValueError, match="invalid JIT setting"):
+            pcre.configure(jit=InvalidBool(), compat_regex=True)
+
+        pcre.configure()
+        with pytest.raises(pcre.error):
+            pcre.compile(r"\u0061")
+    finally:
+        pcre.configure(jit=original[0], compat_regex=original[1])

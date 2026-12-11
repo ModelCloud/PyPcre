@@ -337,13 +337,18 @@ def get_cache_limit() -> int | None:
 
     if _CACHE_STRATEGY is _CacheStrategy.THREAD_LOCAL:
         return _THREAD_LOCAL.cache_limit
-    return _GLOBAL_STATE.cache_limit
+    with _GLOBAL_STATE.lock:
+        return _GLOBAL_STATE.cache_limit
 
 
 def get_effective_cache_limit() -> int:
     """Return the bounded entry limit applied to every high-level cache."""
 
-    return _bounded_cache_limit(get_cache_limit())
+    if _CACHE_STRATEGY is _CacheStrategy.THREAD_LOCAL:
+        return _bounded_cache_limit(_THREAD_LOCAL.cache_limit)
+    # Cache readers compare their generation with the published epoch. The
+    # writer stores the limit before publishing that epoch.
+    return _bounded_cache_limit(_GLOBAL_STATE.cache_limit)
 
 
 # The backend has already been configured during module import; rely on its
