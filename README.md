@@ -465,6 +465,9 @@ Separate iterators can run concurrently.
 
 ## Building
 
+Set `SOURCE_DATE_EPOCH` to a fixed Unix timestamp when building a reproducible
+source archive with `python -m build --sdist`.
+
 Release builds disable host-native compiler flags. Linux x86_64 release wheels
 target manylinux glibc 2.28 and include the pinned PCRE2 library. macOS wheels
 also include the pinned library and advertise the architecture slices present

@@ -259,3 +259,34 @@ def test_macos_config_uses_requested_deployment_target(monkeypatch, setup_module
 
     assert config["extra_compile_args"][-1] == "-mmacosx-version-min=13.3"
     assert config["extra_link_args"][-1] == "-mmacosx-version-min=13.3"
+
+
+def test_source_archive_honors_fixed_build_epoch(setup_module, tmp_path, monkeypatch):
+    import gzip
+    import os
+    import tarfile
+    from setuptools import Distribution
+
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1760000000")
+    command = setup_module.PyPcreSdist(Distribution())
+    package = "pypcre-1.0"
+    manifests = []
+    for index in (1, 2):
+        directory = tmp_path / str(index)
+        tree = directory / package
+        tree.mkdir(parents=True)
+        document = tree / "README.md"
+        document.write_bytes(b"source package\n")
+        document.chmod(0o600 if index == 1 else 0o644)
+        os.utime(document, (index, index))
+        path = command.make_archive(directory / "artifact", "gztar", directory, package)
+        with gzip.open(path, "rb") as archive:
+            assert archive.read(1)
+            assert archive.mtime == 1760000000
+        with tarfile.open(path, "r:gz") as archive:
+            member = archive.getmember(f"{package}/README.md")
+            assert member.mtime == 1760000000
+            assert member.mode == 0o644
+            assert archive.extractfile(member).read() == b"source package\n"
+        manifests.append(Path(path).read_bytes())
+    assert manifests[0] == manifests[1]
