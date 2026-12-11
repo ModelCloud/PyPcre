@@ -571,6 +571,36 @@ pattern_group_name(PatternObject *pattern, Py_ssize_t number)
 }
 
 static int
+match_named_capture_index(MatchObject *self, const char *name, Py_ssize_t *index)
+{
+    PCRE2_SPTR first_entry = NULL;
+    PCRE2_SPTR last_entry = NULL;
+    int entry_size = pcre2_substring_nametable_scan(
+        self->pattern->code, (PCRE2_SPTR)name, &first_entry, &last_entry
+    );
+    if (entry_size < 3) {
+        return 0;
+    }
+
+    /* PCRE2 orders duplicate names by occurrence, which can differ from
+       capture number when branch reset groups are used. */
+    *index = (Py_ssize_t)((first_entry[0] << 8) | first_entry[1]);
+    for (PCRE2_SPTR entry = first_entry; ; entry += entry_size) {
+        Py_ssize_t candidate = (Py_ssize_t)((entry[0] << 8) | entry[1]);
+        if ((size_t)candidate < self->ovec_count &&
+            self->ovector[(size_t)candidate * 2] >= 0 &&
+            self->ovector[(size_t)candidate * 2 + 1] >= 0) {
+            *index = candidate;
+            break;
+        }
+        if (entry == last_entry) {
+            break;
+        }
+    }
+    return 1;
+}
+
+static int
 resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
 {
     if (key == NULL) {
@@ -631,30 +661,7 @@ resolve_group_key(MatchObject *self, PyObject *key, Py_ssize_t *index)
     if (name == NULL) {
         return PyErr_Occurred() ? -1 : 0;
     }
-    PCRE2_SPTR first_entry = NULL;
-    PCRE2_SPTR last_entry = NULL;
-    int entry_size = pcre2_substring_nametable_scan(
-        self->pattern->code, (PCRE2_SPTR)name, &first_entry, &last_entry
-    );
-    if (entry_size < 3) {
-        return 0;
-    }
-
-    /* PCRE2 orders duplicate names by occurrence, which can differ from
-       capture number when branch reset groups are used. */
-    *index = (Py_ssize_t)((first_entry[0] << 8) | first_entry[1]);
-    for (PCRE2_SPTR entry = first_entry; ; entry += entry_size) {
-        Py_ssize_t candidate = (Py_ssize_t)((entry[0] << 8) | entry[1]);
-        if ((size_t)candidate < self->ovec_count &&
-            self->ovector[(size_t)candidate * 2] >= 0 &&
-            self->ovector[(size_t)candidate * 2 + 1] >= 0) {
-            *index = candidate;
-            break;
-        }
-        if (entry == last_entry) {
-            break;
-        }
-    }
+    match_named_capture_index(self, name, index);
     return 0;
 }
 
@@ -1721,65 +1728,6 @@ match_expand_explicit_numeric(MatchObject *self,
     );
 }
 
-static int
-match_expand_resolve_ascii_name(MatchObject *self,
-                                const char *name,
-                                Py_ssize_t name_length,
-                                Py_ssize_t *group_index)
-{
-    uint32_t name_count = 0;
-    uint32_t entry_size = 0;
-    PCRE2_SPTR name_table = NULL;
-    if (name_length <= 0 ||
-        pcre2_pattern_info(self->pattern->code,
-                           PCRE2_INFO_NAMECOUNT,
-                           &name_count) != 0 ||
-        name_count == 0 ||
-        pcre2_pattern_info(self->pattern->code,
-                           PCRE2_INFO_NAMEENTRYSIZE,
-                           &entry_size) != 0 ||
-        pcre2_pattern_info(self->pattern->code,
-                           PCRE2_INFO_NAMETABLE,
-                           &name_table) != 0 ||
-        name_table == NULL || entry_size < 3) {
-        return 0;
-    }
-
-    Py_ssize_t first_match = -1;
-    size_t name_max = (size_t)entry_size - 2;
-    for (uint32_t i = 0; i < name_count; ++i) {
-        const unsigned char *entry = (const unsigned char *)(
-            name_table + (size_t)i * entry_size
-        );
-        const char *entry_name = (const char *)(entry + 2);
-        size_t entry_length = strnlen(entry_name, name_max);
-        if (entry_length != (size_t)name_length ||
-            memcmp(entry_name, name, entry_length) != 0) {
-            continue;
-        }
-
-        Py_ssize_t candidate = (Py_ssize_t)((entry[0] << 8) | entry[1]);
-        if (first_match < 0) {
-            first_match = candidate;
-        }
-        if (candidate >= 0 && (size_t)candidate < self->ovec_count) {
-            Py_ssize_t start = self->ovector[(size_t)candidate * 2];
-            Py_ssize_t end = self->ovector[(size_t)candidate * 2 + 1];
-            if (start >= 0 && end >= 0) {
-                *group_index = candidate;
-                return 1;
-            }
-        }
-    }
-    /* No participating group with this name: report the first one (it reads
-     * as unmatched) -- but only if the ovector actually has a slot for it. */
-    if (first_match >= 0 && (size_t)first_match < self->ovec_count) {
-        *group_index = first_match;
-        return 1;
-    }
-    return 0;
-}
-
 static PyObject *
 match_expand_explicit_named(MatchObject *self,
                             PyObject *template_obj,
@@ -1806,7 +1754,7 @@ match_expand_explicit_named(MatchObject *self,
             if (character == '>') {
                 break;
             }
-            if (character > 0x7f || name_length >= 128) {
+            if (character == 0 || character > 0x7f || name_length >= 128) {
                 return NULL;
             }
             name[name_length++] = (char)character;
@@ -1837,7 +1785,7 @@ match_expand_explicit_named(MatchObject *self,
             if (character == '>') {
                 break;
             }
-            if (character > 0x7f || name_length >= 128) {
+            if (character == 0 || character > 0x7f || name_length >= 128) {
                 return NULL;
             }
             name[name_length++] = (char)character;
@@ -1856,9 +1804,10 @@ match_expand_explicit_named(MatchObject *self,
         return NULL;
     }
 
+    name[name_length] = '\0';
     Py_ssize_t group_index = -1;
-    if (!match_expand_resolve_ascii_name(
-            self, name, name_length, &group_index)) {
+    if (!match_named_capture_index(self, name, &group_index) ||
+        (size_t)group_index >= self->ovec_count) {
         return NULL;
     }
     return match_expand_render_reference(
@@ -1936,7 +1885,7 @@ match_expand_parse_reference(MatchObject *self,
         if (character == '>') {
             break;
         }
-        if (character > 0x7f || name_length >= 128) {
+        if (character == 0 || character > 0x7f || name_length >= 128) {
             return 0;
         }
         name[name_length++] = (char)character;
@@ -1962,9 +1911,12 @@ match_expand_parse_reference(MatchObject *self,
             return 0;
         }
         group_index = numeric_index;
-    } else if (!match_expand_resolve_ascii_name(
-                   self, name, name_length, &group_index)) {
-        return 0;
+    } else {
+        name[name_length] = '\0';
+        if (!match_named_capture_index(self, name, &group_index) ||
+            (size_t)group_index >= self->ovec_count) {
+            return 0;
+        }
     }
     reference->slash_index = slash_index;
     reference->reference_end = cursor + 1;
@@ -5674,39 +5626,6 @@ Pattern_substitute_fast(PatternObject *self, PyObject *const *args, Py_ssize_t n
     );
 }
 
-static int
-pattern_has_ascii_group_name(PatternObject *self,
-                             const char *name,
-                             Py_ssize_t name_length)
-{
-    uint32_t name_count = 0;
-    uint32_t entry_size = 0;
-    PCRE2_SPTR name_table = NULL;
-    if (name_length <= 0 ||
-        pcre2_pattern_info(self->code, PCRE2_INFO_NAMECOUNT, &name_count) != 0 ||
-        pcre2_pattern_info(self->code,
-                           PCRE2_INFO_NAMEENTRYSIZE,
-                           &entry_size) != 0 ||
-        pcre2_pattern_info(self->code,
-                           PCRE2_INFO_NAMETABLE,
-                           &name_table) != 0 ||
-        name_table == NULL || entry_size < 3) {
-        return 0;
-    }
-    size_t name_max = (size_t)entry_size - 2;
-    for (uint32_t i = 0; i < name_count; ++i) {
-        const char *entry_name = (const char *)(
-            name_table + (size_t)i * entry_size + 2
-        );
-        size_t entry_length = strnlen(entry_name, name_max);
-        if (entry_length == (size_t)name_length &&
-            memcmp(entry_name, name, entry_length) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static Py_UCS4
 replacement_character_at(PyObject *replacement,
                          int replacement_is_bytes,
@@ -5854,7 +5773,7 @@ pattern_translate_single_replacement(PatternObject *self,
         if (character == '>') {
             break;
         }
-        if (character > 0x7f || name_length >= 128) {
+        if (character == 0 || character > 0x7f || name_length >= 128) {
             return NULL;
         }
         name[name_length++] = (char)character;
@@ -5876,11 +5795,19 @@ pattern_translate_single_replacement(PatternObject *self,
             '\\',
             cursor + 1,
             length
-        ) >= 0 ||
-        (numeric
-            ? group_index > self->capture_count
-            : !pattern_has_ascii_group_name(self, name, name_length))) {
+        ) >= 0) {
         return NULL;
+    }
+    if (numeric) {
+        if (group_index > self->capture_count) {
+            return NULL;
+        }
+    } else {
+        name[name_length] = '\0';
+        int resolved = pcre2_substring_number_from_name(self->code, (PCRE2_SPTR)name);
+        if (resolved < 0 && resolved != PCRE2_ERROR_NOUNIQUESUBSTRING) {
+            return NULL;
+        }
     }
     *handled = 1;
     /* Rewrite \g<name> as ${name} (same runtime-compatibility reason as
