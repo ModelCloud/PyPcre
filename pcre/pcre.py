@@ -586,7 +586,9 @@ class Pattern:
         *,
         options: int = 0,
     ) -> Match | None:
-        if type(subject) is memoryview:
+        if type(subject) is memoryview and (
+            not self._is_c_pattern or not subject.c_contiguous
+        ):
             subject = subject.tobytes()
         if self._is_c_pattern:
             if (
@@ -624,7 +626,9 @@ class Pattern:
         *,
         options: int = 0,
     ) -> Match | None:
-        if type(subject) is memoryview:
+        if type(subject) is memoryview and (
+            not self._is_c_pattern or not subject.c_contiguous
+        ):
             subject = subject.tobytes()
         if self._is_c_pattern:
             if (
@@ -680,7 +684,9 @@ class Pattern:
         *,
         options: int = 0,
     ) -> Match | None:
-        if type(subject) is memoryview:
+        if type(subject) is memoryview and (
+            not self._is_c_pattern or not subject.c_contiguous
+        ):
             subject = subject.tobytes()
         if self._is_c_pattern:
             if (
@@ -716,7 +722,9 @@ class Pattern:
         *,
         options: int = 0,
     ) -> Iterator[Match]:
-        if type(subject) is memoryview:
+        if type(subject) is memoryview and (
+            not self._is_c_pattern or not subject.c_contiguous
+        ):
             subject = subject.tobytes()
         if (
             _RAW_FINDITER_FAST is not None
@@ -825,7 +833,9 @@ class Pattern:
         *,
         options: int = 0,
     ) -> List[Any]:
-        if type(subject) is memoryview:
+        if type(subject) is memoryview and (
+            not self._is_c_pattern or not subject.c_contiguous
+        ):
             subject = subject.tobytes()
         literal_capture = getattr(self, "_literal_findall", None)
         if (
