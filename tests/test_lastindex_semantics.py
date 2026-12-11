@@ -78,7 +78,7 @@ def test_lastgroup_supports_duplicate_pcre_names(
     assert match.lastgroup == "x"
 
 
-def test_lastindex_from_jit_match_uses_exact_interpreter_replay() -> None:
+def test_lastindex_from_jit_match_uses_exact_interpreter_replay(require_jit_backend) -> None:
     pattern_text = r"(?P<outer>a(?P<inner>b))"
     expected = re.fullmatch(pattern_text, "ab")
     actual = pcre.compile(pattern_text, pcre.Flag.JIT).fullmatch("ab")

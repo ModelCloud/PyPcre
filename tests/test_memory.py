@@ -26,7 +26,13 @@ def _reset_backends():
         pcre.clear_cache()
 
 
-@pytest.mark.parametrize("flags", [Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
+@pytest.fixture(params=[Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
+def flags(request):
+    if request.param == Flag.JIT:
+        request.getfixturevalue("require_jit_backend")
+    return request.param
+
+
 def test_compile_error_loop_keeps_compiler_stable(flags: Flag) -> None:
     failing_pattern = "("
     expected_error = getattr(pcre, "PcreErrorMissingClosingParenthesis", pcre.PcreError)
@@ -42,7 +48,7 @@ def test_compile_error_loop_keeps_compiler_stable(flags: Flag) -> None:
     assert match.group(0) == "aaa"
 
 
-def test_jit_compile_error_does_not_poison_future_compiles() -> None:
+def test_jit_compile_error_does_not_poison_future_compiles(require_jit_backend) -> None:
     # Bytes + explicit UTF keeps exercising PCRE2's JIT rejection without
     # relying on unsafe raw-code-unit matching for Python text patterns.
     failing_pattern = b"\\C"
@@ -93,7 +99,6 @@ def _call_normally(pattern, method):
 
 
 @pytest.mark.parametrize("method", ["match", "search", "fullmatch", "findall", "finditer"])
-@pytest.mark.parametrize("flags", [Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
 def test_execution_error_leaves_pattern_operational(method: str, flags: Flag) -> None:
     pattern = pcre.compile("a+", flags=flags)
 
@@ -134,7 +139,6 @@ def _tracemalloc():
     "method",
     ["match", "search", "fullmatch", "finditer", "findall", "split", "sub", "subn"],
 )
-@pytest.mark.parametrize("flags", [Flag.NO_JIT, Flag.JIT], ids=["no_jit", "jit"])
 def test_repeated_operation_releases_memory(method: str, flags: Flag) -> None:
     subject = "the quick brown fox jumps over the lazy dog"
     pattern = pcre.compile(r"(\w+)", flags=flags)
