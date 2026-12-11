@@ -471,6 +471,8 @@ the conversion without repeating the flag.
   A nested map called from a PyPcre worker runs inline on that worker.
   Tiny batches of built-in text or bytes and canonical lookups with one
   effective worker run inline, including lookups of supported buffer subjects.
+  Tiny explicitly threaded batches of built-in strings, bytes, bytearrays, and
+  memoryviews also run inline. The size estimate uses bytes for binary buffers.
   Workers use the same literal `findall` specializations as single calls and
   distribute heavily mixed document sizes across the batch's tasks.
   Forked children create their own executor on first use.
