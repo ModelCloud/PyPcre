@@ -11,13 +11,12 @@ Release history for PyPcre. The newest releases are summarized in the
 
 ## 0.9.0
 
-Unreleased. These notes describe the development version on `main`.
-
 ### API and matching
 
 - Add C ABI v3 pull iterators for streaming non-empty match spans. Iterators
-  own the subject snapshot and retain the pattern. The v1 and v2 functions
-  remain accessible through the same capsule.
+  own the subject snapshot and retain the pattern until exhaustion or a
+  match error. The capsule exposes the v1 and v2 functions alongside the new
+  iterator functions.
 - Align JIT and interpreted matching for execution-time anchors, bounded
   matches, partial results, and CRLF progression. Preserve the original
   matching configuration for `finditer` and capture replay.
@@ -38,7 +37,8 @@ Unreleased. These notes describe the development version on `main`.
   binary match and substitution paths.
 - Reuse configured worker pools in `parallel_map()`, run small batches
   inline, and balance batches that mix large and small inputs. Keep cached
-  source compilation independent of per-wrapper threading policy changes.
+  source compilation independent of per-wrapper threading policy changes,
+  and publish shared cache limits to live threads.
 
 ### Builds and documentation
 
