@@ -505,8 +505,20 @@ or more of the following environment variables prior to invoking the build
 - `PYPCRE_CFLAGS`
 - `PYPCRE_LDFLAGS`
 
-Set `PYPCRE_BUILD_FROM_SOURCE=1` before installing to build the pinned PCRE2
-library. A checkout with an uninitialized PCRE2 submodule can fetch the
+Set `PYPCRE_BUILD_FROM_SOURCE=1` to build the pinned PCRE2 library when the
+installer builds PyPcre from source. Request a fresh source build to bypass
+published and cached wheels.
+
+```bash
+PYPCRE_BUILD_FROM_SOURCE=1 python -m pip install --no-cache-dir --no-binary=PyPcre PyPcre
+```
+
+Add `--force-reinstall` to replace an existing installation. With `uv pip install`,
+use `--no-cache --no-binary-package PyPcre` and add
+`--reinstall-package PyPcre` if needed. The same cache flags apply when
+installing from a local source archive.
+
+A checkout with an uninitialized PCRE2 submodule can fetch the
 pinned dependency during extension compilation. On Windows, CMake defaults
 to the architecture of the Python extension target and honors an explicit
 `CMAKE_GENERATOR` or `CMAKE_GENERATOR_PLATFORM`.
