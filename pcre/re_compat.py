@@ -240,8 +240,8 @@ def normalise_replacement(value: Any, *, is_bytes: bool) -> Any:
 
 def prepare_binary_template(template: Any) -> bytes:
     """Read the stored buffer without calling the exporter's __bytes__ hook."""
-    if isinstance(template, bytes):
-        return bytes.__bytes__(template)
+    if type(template) is bytes:
+        return template
     with memoryview(template) as view:
         if not view.c_contiguous:
             return view.tobytes()
