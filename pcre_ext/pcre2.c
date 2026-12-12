@@ -484,7 +484,16 @@ match_byte_to_index(const MatchObject *match, Py_ssize_t offset)
 {
     const char *data = match->utf8_data;
     if (match->group_zero_start < 0) {
-        return utf8_offset_to_index(data, offset);
+        /* Count from the anchor recorded at creation (the searched-from pos
+         * for match()/search()/fullmatch(), otherwise the subject start).
+         * Captures inside a lookbehind may lie before the anchor. */
+        Py_ssize_t anchor = match->span_anchor_byte;
+        if (offset < anchor) {
+            return match->span_anchor_index -
+                   utf8_offset_to_index(data + offset, anchor - offset);
+        }
+        return match->span_anchor_index +
+               utf8_offset_to_index(data + anchor, offset - anchor);
     }
 
     /* The iterator already knows the character position of group zero.
@@ -3159,6 +3168,8 @@ create_match_object(PatternObject *pattern,
     match->public_endpos = endpos;
     match->group_zero_start = group_zero_start;
     match->group_zero_end = group_zero_end;
+    match->span_anchor_index = 0;
+    match->span_anchor_byte = 0;
     match->replay_options = replay_options;
     match->replay_limits = replay_limits;
     match->exec_start = exec_start;
@@ -3560,6 +3571,194 @@ Pattern_finditer_snapshot(PatternObject *self, PyObject *args)
     return Pattern_create_finditer(self, snapshot, 0, -1, 0, owner, subject);
 }
 
+/*
+ * Per-thread (index -> UTF-8 byte) checkpoint for text pos/endpos.
+ *
+ * A scanner such as `while pos < len(s): pos = p.match(s, pos).end()` calls
+ * match() once per token with a growing `pos`.  Converting `pos` by scanning
+ * from byte 0 makes the loop O(n^2) on non-ASCII text, so each thread
+ * remembers the last converted pairs for one subject and converts from the
+ * nearest known pair instead.
+ *
+ * Correctness: the checkpoint owns a strong reference to its exact-str
+ * subject, so the pointer comparison below can never match a different
+ * object that reused a freed address, and a str's UTF-8 form is immutable.
+ * The state lives in the thread-state dict, which only its own thread
+ * touches, so GIL=0 needs no locking; the capsule destructor releases the
+ * subject when the thread exits.  At most one subject per thread is
+ * retained, only subjects of at least TEXT_POS_CHECKPOINT_MIN_BYTES are
+ * cached, and the reference is replaced by the next such call on another
+ * subject.
+ */
+#define TEXT_POS_CHECKPOINT_MIN_BYTES 1024
+#define TEXT_POS_CHECKPOINT_CAPSULE_NAME "pcre.text_pos_checkpoint"
+
+typedef struct {
+    PyObject *subject;
+    /* Slot 0 holds the last pos, slot 1 the last endpos; -1 marks unused. */
+    Py_ssize_t index[2];
+    Py_ssize_t byte[2];
+} TextPosCheckpoint;
+
+static PyObject *text_pos_checkpoint_key = NULL;
+
+static void
+text_pos_checkpoint_capsule_destructor(PyObject *capsule)
+{
+    TextPosCheckpoint *cp = (TextPosCheckpoint *)PyCapsule_GetPointer(
+        capsule, TEXT_POS_CHECKPOINT_CAPSULE_NAME);
+    if (cp == NULL) {
+        PyErr_Clear();
+        return;
+    }
+    Py_CLEAR(cp->subject);
+    PyMem_Free(cp);
+}
+
+/* Return this thread's checkpoint, creating it on first use.  NULL without
+ * an exception means no thread-state dict is available (interpreter
+ * shutdown): the caller then converts from the subject edges. */
+static TextPosCheckpoint *
+text_pos_checkpoint_get(void)
+{
+    if (text_pos_checkpoint_key == NULL) {
+        return NULL;
+    }
+    PyObject *dict = PyThreadState_GetDict();
+    if (dict == NULL) {
+        return NULL;
+    }
+    /* Borrowed lookup is safe: only the owning thread mutates its dict. */
+    PyObject *capsule = PyDict_GetItemWithError(dict, text_pos_checkpoint_key);
+    if (capsule != NULL) {
+        return (TextPosCheckpoint *)PyCapsule_GetPointer(
+            capsule, TEXT_POS_CHECKPOINT_CAPSULE_NAME);
+    }
+    if (PyErr_Occurred()) {
+        return NULL;
+    }
+    TextPosCheckpoint *cp = (TextPosCheckpoint *)PyMem_Malloc(sizeof(*cp));
+    if (cp == NULL) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    cp->subject = NULL;
+    cp->index[0] = cp->index[1] = -1;
+    cp->byte[0] = cp->byte[1] = -1;
+    capsule = PyCapsule_New(cp, TEXT_POS_CHECKPOINT_CAPSULE_NAME,
+                            text_pos_checkpoint_capsule_destructor);
+    if (capsule == NULL) {
+        PyMem_Free(cp);
+        return NULL;
+    }
+    int rc = PyDict_SetItem(dict, text_pos_checkpoint_key, capsule);
+    Py_DECREF(capsule);
+    return rc < 0 ? NULL : cp;
+}
+
+/* Convert code-point `index` (0 <= index <= logical_length) to its UTF-8
+ * byte offset by walking from the nearest known pair: either subject edge or
+ * a checkpoint slot (index < 0 marks an empty slot). */
+static Py_ssize_t
+text_index_to_byte_from_pairs(const char *utf8,
+                              Py_ssize_t utf8_length,
+                              Py_ssize_t logical_length,
+                              Py_ssize_t index,
+                              const Py_ssize_t *known_index,
+                              const Py_ssize_t *known_byte,
+                              int known_count)
+{
+    Py_ssize_t best_index = 0;
+    Py_ssize_t best_byte = 0;
+    Py_ssize_t best_distance = index;
+    if (logical_length - index < best_distance) {
+        best_index = logical_length;
+        best_byte = utf8_length;
+        best_distance = logical_length - index;
+    }
+    for (int i = 0; i < known_count; ++i) {
+        if (known_index[i] < 0) {
+            continue;
+        }
+        Py_ssize_t distance = index >= known_index[i] ? index - known_index[i]
+                                                      : known_index[i] - index;
+        if (distance < best_distance) {
+            best_index = known_index[i];
+            best_byte = known_byte[i];
+            best_distance = distance;
+        }
+    }
+    if (index >= best_index) {
+        return utf8_skip_forward(utf8, utf8_length, best_byte, index - best_index);
+    }
+    return utf8_skip_backward(utf8, best_byte, best_index - index);
+}
+
+/* Resolve clamped text pos (0..logical_length) and optional endpos
+ * (-1, or pos..logical_length) to UTF-8 byte offsets for a non-ASCII str. */
+static int
+text_pos_to_bytes(PyObject *subject,
+                  const char *utf8,
+                  Py_ssize_t utf8_length,
+                  Py_ssize_t logical_length,
+                  Py_ssize_t pos,
+                  Py_ssize_t endpos,
+                  Py_ssize_t *byte_start_out,
+                  Py_ssize_t *byte_end_out)
+{
+    TextPosCheckpoint *cp = NULL;
+    if (utf8_length >= TEXT_POS_CHECKPOINT_MIN_BYTES && PyUnicode_CheckExact(subject) &&
+        ((pos > 0 && pos < logical_length) ||
+         (endpos > 0 && endpos < logical_length))) {
+        cp = text_pos_checkpoint_get();
+        if (cp == NULL && PyErr_Occurred()) {
+            return -1;
+        }
+    }
+
+    Py_ssize_t none_index[2] = {-1, -1};
+    Py_ssize_t none_byte[2] = {-1, -1};
+    const Py_ssize_t *known_index = none_index;
+    const Py_ssize_t *known_byte = none_byte;
+    if (cp != NULL && cp->subject == subject) {
+        known_index = cp->index;
+        known_byte = cp->byte;
+    }
+
+    Py_ssize_t byte_start = text_index_to_byte_from_pairs(
+        utf8, utf8_length, logical_length, pos, known_index, known_byte, 2);
+    Py_ssize_t byte_end = utf8_length;
+    if (endpos >= 0) {
+        /* Also consider pos itself: endpos is often just past it. */
+        Py_ssize_t pairs_index[3] = {known_index[0], known_index[1], pos};
+        Py_ssize_t pairs_byte[3] = {known_byte[0], known_byte[1], byte_start};
+        byte_end = text_index_to_byte_from_pairs(
+            utf8, utf8_length, logical_length, endpos, pairs_index, pairs_byte, 3);
+    }
+
+    if (cp != NULL) {
+        if (cp->subject != subject) {
+            /* Publish the new subject before dropping the old one. */
+            PyObject *old = cp->subject;
+            Py_INCREF(subject);
+            cp->subject = subject;
+            cp->index[1] = -1;
+            cp->byte[1] = -1;
+            Py_XDECREF(old);
+        }
+        cp->index[0] = pos;
+        cp->byte[0] = byte_start;
+        if (endpos >= 0) {
+            cp->index[1] = endpos;
+            cp->byte[1] = byte_end;
+        }
+    }
+
+    *byte_start_out = byte_start;
+    *byte_end_out = byte_end;
+    return 0;
+}
+
 static PyObject *
 Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
                 Py_ssize_t endpos, uint32_t options, execute_mode mode,
@@ -3674,24 +3873,10 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
         if (adjusted_endpos >= 0) {
             byte_end = adjusted_endpos;
         }
-    } else {
-        if (pos == 0) {
-            byte_start = 0;
-        } else if (pos == logical_length) {
-            byte_start = subject_length_bytes;
-        } else if (utf8_index_to_offset(subject_obj, pos, &byte_start) < 0) {
-            Py_DECREF(utf8_owner);
-            return NULL;
-        }
-
-        if (adjusted_endpos >= 0) {
-            if (adjusted_endpos == logical_length) {
-                byte_end = subject_length_bytes;
-            } else if (utf8_index_to_offset(subject_obj, adjusted_endpos, &byte_end) < 0) {
-                Py_DECREF(utf8_owner);
-                return NULL;
-            }
-        }
+    } else if (text_pos_to_bytes(subject_obj, buffer, subject_length_bytes, logical_length,
+                                 pos, adjusted_endpos, &byte_start, &byte_end) < 0) {
+        Py_DECREF(utf8_owner);
+        return NULL;
     }
 
     if (byte_start > byte_end) {
@@ -4042,6 +4227,11 @@ Pattern_execute(PatternObject *self, PyObject *subject_obj, Py_ssize_t pos,
     if (match == NULL) {
         Py_DECREF(utf8_owner);
         return NULL;
+    }
+    if (!treat_as_bytes) {
+        /* byte_start is the exact UTF-8 offset of code point `pos`. */
+        match->span_anchor_index = pos;
+        match->span_anchor_byte = byte_start;
     }
 
     if (public_pattern != NULL && public_pattern != Py_None) {
@@ -7370,6 +7560,14 @@ module_exec(PyObject *module)
          * mode: threads may hold references into the published global map,
          * and cache.c's strategy (latched above) would disagree with it. */
         if (pattern_cache_initialize(pattern_cache_global) < 0) {
+            goto error_pattern_cache;
+        }
+    }
+
+    if (text_pos_checkpoint_key == NULL) {
+        /* Process-lifetime key; the extension is main-interpreter only. */
+        text_pos_checkpoint_key = PyUnicode_InternFromString("_pcre2_text_pos_checkpoint");
+        if (text_pos_checkpoint_key == NULL) {
             goto error_pattern_cache;
         }
     }
