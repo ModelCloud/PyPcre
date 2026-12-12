@@ -105,6 +105,11 @@ typedef struct {
     /* Character indexes already resolved by a UTF-mode text iterator. */
     Py_ssize_t group_zero_start;
     Py_ssize_t group_zero_end;
+    /* A known (code-point index, UTF-8 byte) pair on a character boundary of
+     * a text subject.  Spans are counted from here instead of from byte 0, so
+     * span()/end() after match(s, pos) cost O(distance from pos), not O(pos). */
+    Py_ssize_t span_anchor_index;
+    Py_ssize_t span_anchor_byte;
     int subject_is_bytes;
     uint32_t replay_options;
     MatchLimits replay_limits;
@@ -183,6 +188,8 @@ PyObject *subject_buffer_from_object(PyObject *obj, const char **data_out, Py_ss
 PyObject *template_bytes_from_object(PyObject *obj);
 Py_ssize_t utf8_offset_to_index(const char *data, Py_ssize_t length);
 int utf8_index_to_offset(PyObject *unicode_obj, Py_ssize_t index, Py_ssize_t *offset_out);
+Py_ssize_t utf8_skip_forward(const char *data, Py_ssize_t length, Py_ssize_t offset, Py_ssize_t count);
+Py_ssize_t utf8_skip_backward(const char *data, Py_ssize_t offset, Py_ssize_t count);
 PyObject *create_groupindex_dict(pcre2_code *code);
 int coerce_jit_argument(PyObject *value, int default_value, int *out, int *is_explicit);
 Py_ssize_t ascii_prefix_length(const char *data, Py_ssize_t max_len);

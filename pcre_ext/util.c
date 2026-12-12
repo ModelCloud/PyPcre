@@ -209,6 +209,119 @@ utf8_offset_to_index(const char *data, Py_ssize_t length)
     return index;
 }
 
+Py_ssize_t
+utf8_skip_forward(const char *data, Py_ssize_t length, Py_ssize_t offset, Py_ssize_t count)
+{
+    /*
+     * Return the byte offset reached by advancing `count` code points from the
+     * code-point boundary `offset` in a valid UTF-8 buffer, clamped to
+     * `length`.  Counting starter bytes 8 at a time keeps this cheap; callers
+     * pick the nearest known (index, byte) pair so the cost is proportional
+     * to the distance travelled, not to the absolute position.
+     */
+    if (count <= 0) {
+        return offset;
+    }
+
+    const unsigned char *u = (const unsigned char *)data;
+    Py_ssize_t remaining = count;
+    const Py_ssize_t chunk = (Py_ssize_t)sizeof(uint64_t);
+    const uint64_t high_mask = 0x8080808080808080ULL;
+    const uint64_t bit6_mask = 0x4040404040404040ULL;
+
+    while (offset + chunk <= length) {
+        uint64_t w;
+        memcpy(&w, u + offset, sizeof(uint64_t));
+        if ((w & high_mask) == 0) {
+            if (remaining >= chunk) {
+                remaining -= chunk;
+                offset += chunk;
+                continue;
+            }
+            offset += remaining;
+            remaining = 0;
+            break;
+        }
+
+        uint64_t bit6_shifted = (w & bit6_mask) << 1;
+        uint64_t cont = (w & high_mask) & ~bit6_shifted;
+        Py_ssize_t starters = chunk - (Py_ssize_t)popcountll(cont);
+        if (remaining >= starters) {
+            remaining -= starters;
+            offset += chunk;
+            continue;
+        }
+
+        for (Py_ssize_t i = 0; i < chunk; ++i) {
+            if ((u[offset + i] & 0xC0) != 0x80) {
+                if (remaining == 0) {
+                    offset += i;
+                    remaining = 0;
+                    break;
+                }
+                remaining -= 1;
+            }
+        }
+        break;
+    }
+
+    /* Run the tail scan even when remaining == 0: the chunked loop can stop
+     * with `offset` pointing at the continuation bytes of a character whose
+     * starter was counted in the previous chunk (chunk boundary inside a
+     * multi-byte character at the string tail).  Returning that offset would
+     * hand PCRE2 a mid-codepoint position under PCRE2_NO_UTF_CHECK, which is
+     * documented undefined behavior; the loop below skips to the next
+     * starter before returning. */
+    while (offset < length) {
+        if ((u[offset] & 0xC0) != 0x80) {
+            if (remaining == 0) {
+                break;
+            }
+            remaining -= 1;
+        }
+        offset += 1;
+    }
+
+    return offset;
+}
+
+Py_ssize_t
+utf8_skip_backward(const char *data, Py_ssize_t offset, Py_ssize_t count)
+{
+    /*
+     * Inverse of utf8_skip_forward: step back `count` code points from the
+     * code-point boundary `offset`, clamped to 0.  Whole words are skipped
+     * only while they hold fewer starters than are still needed, so the
+     * per-byte tail always stops exactly on the wanted starter byte.
+     */
+    const unsigned char *u = (const unsigned char *)data;
+    const Py_ssize_t chunk = (Py_ssize_t)sizeof(uint64_t);
+    const uint64_t high_mask = 0x8080808080808080ULL;
+    const uint64_t bit6_mask = 0x4040404040404040ULL;
+    Py_ssize_t remaining = count;
+
+    while (remaining > chunk && offset >= chunk) {
+        uint64_t w;
+        memcpy(&w, u + offset - chunk, sizeof(uint64_t));
+        Py_ssize_t starters = chunk;
+        if ((w & high_mask) != 0) {
+            uint64_t bit6_shifted = (w & bit6_mask) << 1;
+            uint64_t cont = (w & high_mask) & ~bit6_shifted;
+            starters -= (Py_ssize_t)popcountll(cont);
+        }
+        remaining -= starters;
+        offset -= chunk;
+    }
+
+    while (remaining > 0 && offset > 0) {
+        offset -= 1;
+        if ((u[offset] & 0xC0) != 0x80) {
+            remaining -= 1;
+        }
+    }
+    return offset;
+}
+
 int
 utf8_index_to_offset(PyObject *unicode_obj, Py_ssize_t index, Py_ssize_t *offset_out)
 {
@@ -286,67 +399,7 @@ utf8_index_to_offset(PyObject *unicode_obj, Py_ssize_t index, Py_ssize_t *offset
         return 0;
     }
 
-    const unsigned char *u = (const unsigned char *)utf8_data;
-    Py_ssize_t remaining = index;
-    Py_ssize_t offset = 0;
-    const Py_ssize_t chunk = (Py_ssize_t)sizeof(uint64_t);
-    const uint64_t high_mask = 0x8080808080808080ULL;
-    const uint64_t bit6_mask = 0x4040404040404040ULL;
-
-    while (offset + chunk <= utf8_length) {
-        uint64_t w;
-        memcpy(&w, u + offset, sizeof(uint64_t));
-        if ((w & high_mask) == 0) {
-            if (remaining >= chunk) {
-                remaining -= chunk;
-                offset += chunk;
-                continue;
-            }
-            offset += remaining;
-            remaining = 0;
-            break;
-        }
-
-        uint64_t bit6_shifted = (w & bit6_mask) << 1;
-        uint64_t cont = (w & high_mask) & ~bit6_shifted;
-        Py_ssize_t starters = chunk - (Py_ssize_t)popcountll(cont);
-        if (remaining >= starters) {
-            remaining -= starters;
-            offset += chunk;
-            continue;
-        }
-
-        for (Py_ssize_t i = 0; i < chunk; ++i) {
-            if ((u[offset + i] & 0xC0) != 0x80) {
-                if (remaining == 0) {
-                    offset += i;
-                    remaining = 0;
-                    break;
-                }
-                remaining -= 1;
-            }
-        }
-        break;
-    }
-
-    /* Run the tail scan even when remaining == 0: the chunked loop can stop
-     * with `offset` pointing at the continuation bytes of a character whose
-     * starter was counted in the previous chunk (chunk boundary inside a
-     * multi-byte character at the string tail).  Returning that offset would
-     * hand PCRE2 a mid-codepoint position under PCRE2_NO_UTF_CHECK, which is
-     * documented undefined behavior; the loop below skips to the next
-     * starter before returning. */
-    while (offset < utf8_length) {
-        if ((u[offset] & 0xC0) != 0x80) {
-            if (remaining == 0) {
-                break;
-            }
-            remaining -= 1;
-        }
-        offset += 1;
-    }
-
-    *offset_out = offset;
+    *offset_out = utf8_skip_forward(utf8_data, utf8_length, 0, index);
     return 0;
 }
 
