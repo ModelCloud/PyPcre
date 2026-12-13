@@ -68,11 +68,16 @@ typedef struct {
     /*
      * Find the next non-empty match at or after `*offset`.
      *
-     * Supply valid UTF-8 and a starting offset on a character boundary for
-     * normal UTF matching. The JIT fast path relies on these preconditions.
-     * The subject must remain unchanged for the duration of the call.
+     * Supply a starting offset on a character boundary. The subject must
+     * remain unchanged for the duration of the call.
      * Returns 1 and fills start/end on a match, 0 on exhaustion, or -1 on
-     * failure. On success `*offset` is set to the end of the match.
+     * failure, including a subject that is not valid UTF-8. On success
+     * `*offset` is set to the end of the match.
+     * A strict pattern validates the whole subject on every call because the
+     * JIT match entry point does not check UTF validity. That scan is linear
+     * in the subject length, so iterate a large subject with
+     * `for_each_match` (which validates once) or compile with
+     * PCRE2_MATCH_INVALID_UTF to opt into tolerant matching instead.
      * Use for_each_match to scan an unchanged subject in one pass, or the ABI
      * v3 iterator to pull successive matches from an owned snapshot.
      */

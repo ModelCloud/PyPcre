@@ -340,6 +340,14 @@ The [standalone C example](https://github.com/ModelCloud/PyPcre/wiki/Native-C-Ex
 uses the selected interpreter's linker configuration and adapts to ABI versions
 1, 2, and 3.
 
+Patterns compile with `PCRE2_UTF`, and the JIT match entry point performs no
+UTF validity check of its own. The ABI validates the subject, so bytes that are
+not valid UTF-8 (truncated, overlong, surrogate, or above U+10FFFF) or a start
+offset inside a multi-byte character make `next_match` and `for_each_match`
+return `-1` instead of reading past the subject. `for_each_match` validates
+once per call and is the right choice for scanning a large subject; compile
+with `PCRE2_MATCH_INVALID_UTF` for tolerant matching of arbitrary bytes.
+
 ### Common examples 🧪
 
 🧪 Compiled patterns:
