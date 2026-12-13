@@ -127,6 +127,187 @@ def test_abi_compiles_and_matches(source):
         api.free(pattern)
 
 
+_INVALID_UTF8 = [
+    b"\xff",
+    b"\x80",
+    b"\xe2\x96",  # truncated 3-byte sequence
+    b"\xf0\x9f\x98",  # truncated 4-byte sequence
+    b"\xc0\x80",  # overlong 2-byte
+    b"\xe0\x80\x80",  # overlong 3-byte
+    b"\xed\xa0\x80",  # surrogate
+    b"\xf4\x90\x80\x80",  # above U+10FFFF
+    b"ok\xffok",
+]
+
+
+def test_abi_next_match_rejects_invalid_utf8():
+    """The JIT entry point performs no UTF check, so the ABI must.
+
+    A strict pattern over a truncated or overlong subject would let PCRE2 read
+    past the subject; next_match reports failure instead.
+    """
+    api = _api()
+    expression = rb"\p{L}+"
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+    try:
+        for subject in _INVALID_UTF8:
+            offset = ctypes.c_size_t(0)
+            start = ctypes.c_size_t(0)
+            end = ctypes.c_size_t(0)
+            assert (
+                api.next_match(
+                    pattern,
+                    subject,
+                    len(subject),
+                    ctypes.byref(offset),
+                    ctypes.byref(start),
+                    ctypes.byref(end),
+                )
+                == -1
+            ), subject
+        subject = "héllo 世界".encode()
+        offset = ctypes.c_size_t(0)
+        start = ctypes.c_size_t(0)
+        end = ctypes.c_size_t(0)
+        assert (
+            api.next_match(
+                pattern,
+                subject,
+                len(subject),
+                ctypes.byref(offset),
+                ctypes.byref(start),
+                ctypes.byref(end),
+            )
+            == 1
+        )
+        assert (start.value, end.value) == (0, 6)
+        # A start offset inside a multi-byte character is not a boundary.
+        offset = ctypes.c_size_t(2)  # second byte of "é" in "héllo"
+        start = ctypes.c_size_t(0)
+        end = ctypes.c_size_t(0)
+        assert (
+            api.next_match(
+                pattern,
+                subject,
+                len(subject),
+                ctypes.byref(offset),
+                ctypes.byref(start),
+                ctypes.byref(end),
+            )
+            == -1
+        )
+    finally:
+        api.free(pattern)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs mmap PROT_NONE")
+def test_abi_next_match_does_not_read_past_subject():
+    """End the subject at a PROT_NONE page boundary.
+
+    Without the UTF-8 check, the JIT reads the byte after a truncated sequence
+    and the process dies with SIGSEGV; the ABI must return -1 instead.
+    """
+    import mmap
+
+    api = _api()
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_long,
+    ]
+    libc.mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    prot_read, prot_write, prot_none = 1, 2, 0
+    map_private, map_anon = 2, 0x20
+    page = mmap.PAGESIZE
+    base = libc.mmap(
+        None, 2 * page, prot_read | prot_write, map_private | map_anon, -1, 0
+    )
+    assert base not in (None, ctypes.c_void_p(-1).value)
+    assert libc.mprotect(ctypes.c_void_p(base + page), page, prot_none) == 0
+    payload = b"a\xe2\x96"
+    address = base + page - len(payload)
+    ctypes.memmove(address, payload, len(payload))
+
+    expression = rb"\p{L}+"
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+    offset = ctypes.c_size_t(0)
+    start = ctypes.c_size_t(1)
+    end = ctypes.c_size_t(1)
+    try:
+        rc = api.next_match(
+            pattern,
+            ctypes.cast(ctypes.c_void_p(address), ctypes.c_char_p),
+            len(payload),
+            ctypes.byref(offset),
+            ctypes.byref(start),
+            ctypes.byref(end),
+        )
+    finally:
+        api.free(pattern)
+    assert rc == -1
+    assert (start.value, end.value) == (1, 1)
+
+
+def test_abi_utf8_check_matches_cpython_strict_decoder():
+    """The ABI's accept/reject decision must equal Python's strict decoder."""
+    import random
+
+    api = _api()
+    expression = rb"(?s)."
+    pattern = api.compile(expression, len(expression), 0, None, 0)
+    assert pattern
+    rng = random.Random(20261213)
+    samples = [
+        b"",
+        b"\x00",
+        b"\x7f",
+        b"\xc2\x80",
+        b"\xdf\xbf",
+        b"\xe0\xa0\x80",
+        b"\xef\xbf\xbf",
+        b"\xf0\x90\x80\x80",
+        b"\xf4\x8f\xbf\xbf",
+        b"\xed\x9f\xbf",
+    ]
+    samples += [rng.randbytes(rng.randrange(0, 8)) for _ in range(4000)]
+    samples += [
+        bytes(rng.choice([0x41, 0x80, 0xBF, 0xC0, 0xC2, 0xE0, 0xED, 0xF0, 0xF4, 0xF5])
+              for _ in range(rng.randrange(1, 6)))
+        for _ in range(4000)
+    ]
+    try:
+        for subject in samples:
+            try:
+                subject.decode("utf-8")
+                expected = 1
+            except UnicodeDecodeError:
+                expected = -1
+            offset = ctypes.c_size_t(0)
+            start = ctypes.c_size_t(0)
+            end = ctypes.c_size_t(0)
+            rc = api.next_match(
+                pattern,
+                subject,
+                len(subject),
+                ctypes.byref(offset),
+                ctypes.byref(start),
+                ctypes.byref(end),
+            )
+            if expected == 1:
+                assert rc != -1, subject  # valid UTF-8 is never rejected
+            else:
+                assert rc == -1, subject  # invalid UTF-8 is always rejected
+    finally:
+        api.free(pattern)
+
+
 @pytest.mark.parametrize("prefix", [b"", b"(*NO_JIT)"])
 @pytest.mark.parametrize(
     ("subject", "expected", "status"),

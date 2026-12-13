@@ -92,6 +92,59 @@ static void abi_error_message(int code, char *buffer, size_t capacity)
 }
 
 /*
+ * Strict UTF-8 validation (RFC 3629): no overlong forms, no surrogates, and
+ * nothing above U+10FFFF.  ``pcre2_jit_match`` assumes a valid subject and
+ * performs no UTF check of its own, so a consumer that hands this ABI
+ * arbitrary bytes must be rejected here before PCRE2 can read past a
+ * truncated sequence.
+ */
+static int abi_utf8_valid(const uint8_t *data, size_t length)
+{
+    size_t index = 0;
+
+    while (index < length) {
+        uint8_t first = data[index];
+        uint8_t second;
+
+        if (first < 0x80) {
+            index++;
+            continue;
+        }
+        if (first < 0xC2 || first > 0xF4 || index + 1 >= length) {
+            return 0;
+        }
+        second = data[index + 1];
+        if (second < 0x80 || second > 0xBF) {
+            return 0;
+        }
+        if (first < 0xE0) {
+            index += 2;
+            continue;
+        }
+        if (index + 2 >= length ||
+            data[index + 2] < 0x80 || data[index + 2] > 0xBF) {
+            return 0;
+        }
+        if (first < 0xF0) {
+            if ((first == 0xE0 && second < 0xA0) ||
+                (first == 0xED && second >= 0xA0)) {
+                return 0;
+            }
+            index += 3;
+            continue;
+        }
+        if (index + 3 >= length ||
+            data[index + 3] < 0x80 || data[index + 3] > 0xBF ||
+            (first == 0xF0 && second < 0x90) ||
+            (first == 0xF4 && second >= 0x90)) {
+            return 0;
+        }
+        index += 4;
+    }
+    return 1;
+}
+
+/*
  * PCRE2 can retain heap frames inside match data. Count those allocations
  * without requiring a heap-frame query from newer PCRE2 versions.
  */
@@ -421,6 +474,21 @@ static int abi_next_match(pypcre_pattern *pattern, const uint8_t *subject,
     }
     if (*offset > length) {
         return 0;
+    }
+    /*
+     * pcre2_jit_match() assumes a valid subject and performs no UTF check of
+     * its own, so a truncated or overlong sequence can be read past the end.
+     * A strict pattern therefore validates the subject here; a tolerant
+     * pattern (PCRE2_MATCH_INVALID_UTF) is compiled to handle invalid UTF.
+     */
+    if (pattern->jit && !pattern->match_invalid_utf &&
+        !abi_utf8_valid(subject, length)) {
+        return -1;
+    }
+    /* A continuation byte at the start offset is mid-character. */
+    if (!pattern->match_invalid_utf && *offset < length &&
+        (subject[*offset] & 0xC0u) == 0x80u) {
+        return -1;
     }
     state = match_state_acquire(pattern);
     if (state == NULL) {
