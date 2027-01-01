@@ -91,6 +91,47 @@ def test_release_flags_target_the_portable_cpu_baseline(monkeypatch):
     assert all("native" not in flag for flag in flags)
 
 
+def _prepare_flag_probe(monkeypatch):
+    for name in (
+        "RELEASE_MODE",
+        "PYPCRE_DISABLE_OPT_FLAGS",
+        "PYPCRE_DISABLE_NATIVE_FLAGS",
+        "PYPCRE_ENABLE_NATIVE_FLAGS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(setup_utils, "_is_windows_platform", lambda: False)
+    monkeypatch.setattr(setup_utils, "_compiler_supports_flag", lambda flag: True)
+    monkeypatch.setattr(setup_utils, "_get_test_compiler", lambda: None)
+
+
+def test_source_builds_disable_native_flags_by_default(monkeypatch):
+    _prepare_flag_probe(monkeypatch)
+    flags = []
+    setup_utils.augment_compile_flags(flags)
+    assert "-O3" in flags
+    assert all("native" not in flag for flag in flags)
+
+
+def test_native_flags_require_explicit_opt_in(monkeypatch):
+    _prepare_flag_probe(monkeypatch)
+    monkeypatch.setenv("PYPCRE_ENABLE_NATIVE_FLAGS", "1")
+    flags = []
+    setup_utils.augment_compile_flags(flags)
+    assert "-march=native" in flags
+    assert "-mtune=native" in flags
+
+
+def test_explicit_disable_or_release_blocks_native_opt_in(monkeypatch):
+    _prepare_flag_probe(monkeypatch)
+    monkeypatch.setenv("PYPCRE_ENABLE_NATIVE_FLAGS", "1")
+    for name in ("RELEASE_MODE", "PYPCRE_DISABLE_NATIVE_FLAGS"):
+        monkeypatch.setenv(name, "1")
+        flags = []
+        setup_utils.augment_compile_flags(flags)
+        assert all("native" not in flag for flag in flags)
+        monkeypatch.delenv(name)
+
+
 def test_pkg_config_uses_selected_tool_for_flags_and_variables(monkeypatch):
     from types import SimpleNamespace
 

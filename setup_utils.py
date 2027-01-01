@@ -928,9 +928,12 @@ def _augment_compile_flags(flags: list[str]) -> None:
     if _is_windows_platform():
         return
 
+    # Host-native flags make pip's wheel cache non-portable across machines.
+    # Keep the default portable and require an explicit opt-in for native tuning.
     disable_native = (
-        _is_truthy_env("RELEASE_MODE") or
-        _is_truthy_env("PYPCRE_DISABLE_NATIVE_FLAGS")
+        _is_truthy_env("RELEASE_MODE")
+        or _is_truthy_env("PYPCRE_DISABLE_NATIVE_FLAGS")
+        or not _is_truthy_env("PYPCRE_ENABLE_NATIVE_FLAGS")
     )
     compiler = _get_test_compiler()
     if not disable_native and _should_disable_native_flags_for_macos(compiler):
