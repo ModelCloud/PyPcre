@@ -554,14 +554,20 @@ on those conditions. See the [native C ABI reference](https://github.com/ModelCl
 Set `SOURCE_DATE_EPOCH` to a fixed Unix timestamp when building a reproducible
 source archive with `python -m build --sdist`.
 
-Source builds disable host-native compiler flags by default, including
-`-march=native` and `-mtune=native`, because pip may reuse a locally built
-wheel on a machine with different CPU features. Set
-`PYPCRE_ENABLE_NATIVE_FLAGS=1` to opt into host-native tuning. Release builds
-and `PYPCRE_DISABLE_NATIVE_FLAGS=1` keep native flags disabled. Linux x86_64
-release wheels target manylinux glibc 2.28 and include the pinned PCRE2
-library. macOS wheels also include the pinned library and advertise the
-architecture slices present in the compiled extension.
+Source builds add host-native compiler flags (`-march=native` and
+`-mtune=native`) by default to tune for the build machine. The resulting
+wheel is host-specific. To build a portable wheel that can be reused across
+machines with different CPU features, including shared pip caches in CI, set
+`PYPCRE_DISABLE_NATIVE_FLAGS=1` and bypass cached wheels:
+
+```bash
+PYPCRE_DISABLE_NATIVE_FLAGS=1 python -m pip install --no-cache-dir --no-binary=PyPcre PyPcre
+```
+
+Release builds always disable host-native flags. Linux x86_64 release wheels
+target manylinux glibc 2.28 and include the pinned PCRE2 library. macOS wheels
+also include the pinned library and advertise the architecture slices present
+in the compiled extension.
 Source and binary distributions include the pinned PCRE2 and SLJIT notices
 alongside PyPcre's license.
 
