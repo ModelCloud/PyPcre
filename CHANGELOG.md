@@ -9,6 +9,15 @@ Release history for PyPcre. The newest releases are summarized in the
 [README](README.md#latest-news); the full GitHub release history is at
 <https://github.com/ModelCloud/PyPcre/releases>.
 
+## 0.9.3
+
+### Builds and documentation
+
+- Document how to build a portable wheel with `PYPCRE_DISABLE_NATIVE_FLAGS=1`
+  and `--no-cache-dir` when a shared wheel cache or CI runner may differ from
+  the build host's CPU. Host-native compiler flags remain the default for
+  source builds; release builds continue to disable them.
+
 ## 0.9.0
 
 ### API and matching
